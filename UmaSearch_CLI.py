@@ -1,13 +1,16 @@
-import json, sys, time, math, unicodedata, heapq, pyzstd
-from os import path, environ
-from re import search, DOTALL
-from pathlib import Path as P
+import json, time, sys, unicodedata
 from typing import List, Dict, Set, Optional, Tuple
+from re import search, DOTALL
+from os import path, environ
+from math import comb as nCr
+from pathlib import Path as P
 from requests import get
-from iro import Iro, ColorRGB, FGColor, Style
-from PrettyPrint import PrettyPrintTree
+from heapq import heappush, heapreplace
 from bitarray import bitarray
 from bitarray.util import int2ba, ba2int
+from compression.zstd import compress, decompress
+from PrettyPrint import PrettyPrintTree
+from iro import Iro, ColorRGB, FGColor
 
 OWNER = "mee1080"
 REPO = "umaishow"
@@ -96,24 +99,7 @@ def update_file(local_file: P, sha_file: P, force: bool = False) -> bool:
         print(f"{TAG_ERROR} 更新チェック中にエラーが発生しました: {e}")
         return False
 
-def score2color(score, global_max_score):
-    s=max(0, min(score, global_max_score)) if global_max_score else score
-    if s<51:
-        red, green, blue = 189, 55, 55
-    elif s < 151:
-        red, green, blue = 189, 189, 55
-    else:
-        max_s = max(global_max_score, 151)
-        t = (s - 151) / (max_s - 151) if max_s > 151 else 1.0
-        if t < 0.4:
-            t2 = t / 0.4
-            red, green, blue = 55, 189, int(135 + (189 - 135) * t2)
-        else:
-            t2 = (t - 0.4) / 0.6
-            red, green, blue = 55, int(189 + (108 - 189) * t2), 189
-    return ColorRGB(red, green, blue)
-
-class IntegratedCompatibilitySearcher:
+class CompatibilitySearcher:
     def __init__(self, source_file_path: str):
         self.source_path = P(source_file_path)
         self.character_data: Dict[str, Set[str]] = {}
@@ -129,7 +115,7 @@ class IntegratedCompatibilitySearcher:
         return i * N - i * (i + 1) // 2 + j - i - 1
     
     def _get_3d_idx(self, N: int, i: int, j: int, k: int) -> int:
-        return math.comb(N, 3) - math.comb(N - i, 3) + math.comb(N - i - 1, 2) - math.comb(N - j, 2) + (k - j - 1)
+        return nCr(N, 3) - nCr(N - i, 3) + nCr(N - i - 1, 2) - nCr(N - j, 2) + (k - j - 1)
     
     def _load_data_from_source(self):
         if not self.source_path.exists():
@@ -201,7 +187,7 @@ class IntegratedCompatibilitySearcher:
             for j in range(i + 1, N):
                 c2 = self.characters[j]
                 score = self._calc_score_from_mask(m1 & self.character_masks[c2])
-                ba_2d.extend(int2ba(score, length=6))
+                ba_2d.extend(int2ba(score, length=8))
         for i in range(N):
             c1 = self.characters[i]
             m1 = self.character_masks[c1]
@@ -211,9 +197,9 @@ class IntegratedCompatibilitySearcher:
                 for k in range(j + 1, N):
                     c3 = self.characters[k]
                     score = self._calc_score_from_mask(m12 & self.character_masks[c3])
-                    ba_3d.extend(int2ba(score, length=6))
+                    ba_3d.extend(int2ba(score, length=8))
         full_ba = ba_2d + ba_3d
-        compressed_data = pyzstd.compress(full_ba.tobytes())
+        compressed_data = compress(full_ba.tobytes())
         with open(cache_path, 'wb') as file:
             file.write(compressed_data)
         print(f"{TAG_OK} キャッシュの保存が完了しました")
@@ -222,16 +208,16 @@ class IntegratedCompatibilitySearcher:
         try:
             with open(cache_path, 'rb') as file:
                 compressed_data = file.read()
-            decompressed_data = pyzstd.decompress(compressed_data)
+            decompressed_data = decompress(compressed_data)
             full_ba = bitarray()
             full_ba.frombytes(decompressed_data)
             N = len(self.characters)
-            num_2d = math.comb(N, 2)
-            expected_bits = (num_2d + math.comb(N, 3)) * 6
+            num_2d = nCr(N, 2)
+            expected_bits = (num_2d + nCr(N, 3)) * 8
             if len(full_ba) < expected_bits:
                 return False
-            self.ba_2d = full_ba[:num_2d * 6]
-            self.ba_3d = full_ba[num_2d * 6:]
+            self.ba_2d = full_ba[:num_2d * 8]
+            self.ba_3d = full_ba[num_2d * 8:]
             self.char_to_index = {c: i for i, c in enumerate(self.characters)}
             self.has_matrix_cache = True
             print(f"{TAG_OK} キャッシュを読み込みました")
@@ -248,7 +234,8 @@ class IntegratedCompatibilitySearcher:
         for name, elems in self.character_data.items():
             mask = 0
             for e in elems:
-                if e in element_map: mask |= (1 << element_map[e])
+                if e in element_map:
+                    mask |= (1 << element_map[e])
             self.character_masks[name] = mask
 
     def _original_common_elements_score(self, chars: List[str]) -> int:
@@ -285,10 +272,10 @@ class IntegratedCompatibilitySearcher:
         N = len(self.characters)
         if n_chars == 2:
             idx = self._get_2d_idx(N, indices[0], indices[1])
-            return ba2int(self.ba_2d[idx * 6 : (idx + 1) * 6])
+            return ba2int(self.ba_2d[idx * 8 : (idx + 1) * 8])
         elif n_chars == 3:
             idx = self._get_3d_idx(N, indices[0], indices[1], indices[2])
-            return ba2int(self.ba_3d[idx * 6 : (idx + 1) * 6])
+            return ba2int(self.ba_3d[idx * 8 : (idx + 1) * 8])
         else:
             return self._original_common_elements_score(chars)
         
@@ -313,7 +300,8 @@ class IntegratedCompatibilitySearcher:
             possible_g = [g for g in domain_g if g not in (v1, vp)]
             s1 = self._common_elements_score([v1, vp, fixed_g])
             for g in possible_g:
-                if g == fixed_g: continue
+                if g == fixed_g:
+                    continue
                 s2 = self._common_elements_score([v1, vp, g])
                 candidates.append((min(fixed_g, g), max(fixed_g, g), s1 + s2))
         else:
@@ -336,7 +324,8 @@ class IntegratedCompatibilitySearcher:
                 g2_scores = [(self._calc_score_from_mask(base_mask & self.character_masks.get(g, 0)), g) for g in possible_g2]
                 for s1, g1 in g1_scores:
                     for s2, g2 in g2_scores:
-                        if g1 == g2: continue
+                        if g1 == g2:
+                            continue
                         candidates.append((min(g1, g2), max(g1, g2), s1 + s2))
                 unique_cands = {}
                 for g1, g2, s in candidates:
@@ -361,12 +350,14 @@ class IntegratedCompatibilitySearcher:
         domain_7 = domain_nodes.get(7, available_chars)
         left_branch_info = {}
         for vp in v2_domain:
-            if vp == v1: continue
+            if vp == v1:
+                continue
             left_branch_info[vp] = self._get_branch_candidates(v1, vp, domain_4, domain_5, fixed_nodes.get(4), fixed_nodes.get(5))
 
         right_branch_info = {}
         for vp in v3_domain:
-            if vp == v1: continue
+            if vp == v1:
+                continue
             right_branch_info[vp] = self._get_branch_candidates(v1, vp, domain_6, domain_7, fixed_nodes.get(6), fixed_nodes.get(7))
 
         is_symmetric_search = (
@@ -411,16 +402,17 @@ class IntegratedCompatibilitySearcher:
                         break
                     left_branch = (v2, v4, v5)
                     right_branch = (v3, v6, v7)
-                    if left_branch > right_branch: left_branch, right_branch = right_branch, left_branch
+                    if left_branch > right_branch:
+                        left_branch, right_branch = right_branch, left_branch
                     assignment = (v1, left_branch[0], right_branch[0], left_branch[1], left_branch[2], right_branch[1], right_branch[2])
                     if not allow_duplicates and len(set(assignment)) < 7:
                         continue
                     is_added = False
                     if len(results) < max_results:
-                        heapq.heappush(results, (total_score, assignment))
+                        heappush(results, (total_score, assignment))
                         is_added = True
                     elif total_score > min_score_in_k:
-                        heapq.heapreplace(results, (total_score, assignment))
+                        heapreplace(results, (total_score, assignment))
                         min_score_in_k = results[0][0]
                         is_added = True
                     if len(results) >= max_results:
@@ -456,22 +448,28 @@ class IntegratedCompatibilitySearcher:
             print(f"{TAG_ERROR}ファイル作成中にエラーが発生しました: {e}")
             
     def print_results(self, results: List[Dict], max_display: int = 5):
-        sys.stdout.flush()
-        if not results:
-            print(f"{TAG_CAUTION}結果が見つかりませんでした。")
-            return
-        settings = load_settings()
-        global_max_score = settings.get("global_max_score", 0)
         class PrintNode:
             def __init__(self, val):
                 self.val = val
                 self.children = []
+        def score2color(score):
+            if score <= 50:
+                red, green, blue = 255, 0, 0
+            elif score <= 150:
+                red, green, blue = 255, 106, 0
+            else:
+                red, green, blue = 0, 255, 33
+            return ColorRGB(red, green, blue)
+        sys.stdout.flush()
+        if not results:
+            print(f"{TAG_CAUTION}結果が見つかりませんでした。")
+            return
         pt = PrettyPrintTree(lambda x: x.children, lambda x: x.val, color='', orientation=PrettyPrintTree.Horizontal)
         print("="*20 + "  探索結果  " + "="*20)
         for i, tree in enumerate(results[:max_display]):
             assignment = tree['assignment']
             score = tree['score']
-            score_color = score2color(score, global_max_score)
+            score_color = score2color(score)
             score_text = Iro([score_color, f"{int(score)}"], disable_rgb=False).str
             print(f"[順位 {i+1}] スコア: {score_text}")
             n1 = PrintNode(assignment[0])
@@ -487,30 +485,26 @@ class IntegratedCompatibilitySearcher:
             pt(n1)
             print()
         sys.stdout.flush()
+
 def main():
     local_file = get_data_dir() / path.basename(FILE_PATH)
     sha_file = local_file.with_suffix(local_file.suffix + ".sha")
-    
     is_updated = False
     if not local_file.exists():
         print("ローカルにファイルが存在しません。GitHubから取得します。")
         is_updated = update_file(local_file, sha_file, force=True)
     else:
         is_updated = update_file(local_file, sha_file)
-
     try:
-        searcher = IntegratedCompatibilitySearcher(str(local_file))
+        searcher = CompatibilitySearcher(str(local_file))
     except (FileNotFoundError, ValueError, RuntimeError) as e:
         print(f"{TAG_ERROR}: {e}")
         return
     except Exception as e:
         print(f"{TAG_ERROR}: {e}")
         return
-
     cache_file = _get_cache_file()
     settings = load_settings()
-    needs_max_calc = is_updated or ("global_max_score" not in settings)
-
     if is_updated or not cache_file.exists():
         searcher.build_and_save_matrix(cache_file)
         searcher.load_matrix(cache_file)
@@ -520,38 +514,6 @@ def main():
         except Exception as e:
             print(f"{TAG_ERROR}: キャッシュの読み込み中にエラーが発生しました: {e}")
             return
-
-    if needs_max_calc:
-        print(f"\n{TAG_INFO} {Iro(Style.SLOW_BLINK, '少々お待ちください...')}")
-        backup_excludes = searcher.excluded_chars.copy()
-        searcher.excluded_chars = set()
-        global_max_score = settings.get("global_max_score", 0)
-        total_chars = len(searcher.characters)
-        max_pair_score = 0
-        for i in range(total_chars):
-            c1 = searcher.characters[i]
-            for j in range(i + 1, total_chars):
-                c2 = searcher.characters[j]
-                s = searcher._common_elements_score([c1, c2])
-                if s > max_pair_score:
-                    max_pair_score = s
-        for i, chara in enumerate(searcher.characters):
-            max_s_v1 = max((searcher._common_elements_score([chara, x]) for x in searcher.characters if x != chara), default=0)
-            theoretical_ub = 6 * max_s_v1 + max_pair_score
-            if theoretical_ub <= global_max_score:
-                print(f"\r {i+1}/{total_chars}", end="", flush=True) # print(f"\r進捗: {i+1}/{total_chars} (暫定最大スコア: {global_max_score})", end="", flush=True)
-                continue
-            results = searcher.search_by_root(root_character=chara, allow_duplicates=False, max_results=1, time_limit=10)
-            if results:
-                score = results[0]['score']
-                if score > global_max_score:
-                    global_max_score = score
-            print(f"\r {i+1}/{total_chars}", end="", flush=True) # print(f"\r進捗: {i+1}/{total_chars} (暫定最大スコア: {global_max_score})", end="", flush=True)
-        print(f"\n{TAG_OK}") # print(f"\n{TAG_OK} 最大スコアを算出・保存しました: {global_max_score}")
-        save_settings({"global_max_score": global_max_score})
-        searcher.excluded_chars = backup_excludes
-    # else: print(f"{TAG_INFO} 現在の最大スコア基準値: {settings.get('global_max_score')}")
-
     last_exclude_path = settings.get("last_exclude_path")
     path_to_load = None
     if last_exclude_path and P(last_exclude_path).exists():
@@ -660,5 +622,6 @@ def main():
         elif mode == "9":
             searcher.create_default_exclusion_file()
         else: print("無効なモードが選択されました。")
+
 if __name__ == "__main__":
     main()
