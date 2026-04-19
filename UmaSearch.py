@@ -1,66 +1,77 @@
-import json, sys
-from time import time as ttime
+import json, sys, time, math, unicodedata, heapq, pyzstd
 from os import path, environ
 from re import search, DOTALL
 from pathlib import Path as P
 from typing import List, Dict, Set, Optional, Tuple
 from requests import get
-from heapq import heappush, heapreplace
 from iro import Iro, ColorRGB, FGColor, Style
 from PrettyPrint import PrettyPrintTree
 from bitarray import bitarray
 from bitarray.util import int2ba, ba2int
-from pyzstd import compress, decompress
-from math import comb
-from unicodedata import normalize
+
 OWNER = "mee1080"
 REPO = "umaishow"
 BRANCH = "main"
 FILE_PATH = "core/src/commonMain/kotlin/io/github/mee1080/umaishow/data/Source.kt"
 APP_NAME = "UmaSearch"
+
 TAG_OK = Iro([FGColor.GREEN, "[OK] "], collect_styles_first=False).str
 TAG_CAUTION = Iro([FGColor.YELLOW, "[CAUTION] "], collect_styles_first=False).str
 TAG_ERROR = Iro([FGColor.RED, "[ERROR] "], collect_styles_first=False).str
 TAG_INFO = Iro([FGColor.BLUE, "[INFO] "], collect_styles_first=False).str
-def get_data_dir(): return P(environ.get("LOCALAPPDATA", P.home())) / APP_NAME
-def _get_settings_file(): return get_data_dir() / "settings.json"
-def _get_history_file(): return get_data_dir() / "update_history.json"
-def _get_cache_file(): return get_data_dir() / "matrix_cache.bin"
+
+def get_data_dir():
+    return P(environ.get("LOCALAPPDATA", P.home())) / APP_NAME
+
+def _get_settings_file():
+    return get_data_dir() / "settings.json"
+
+def _get_cache_file():
+    return get_data_dir() / "matrix_cache.bin"
+
 def load_settings():
     f = _get_settings_file()
-    if not f.exists(): return {}
+    if not f.exists():
+        return {}
     try:
-        with open(f, 'r') as fp: return json.load(fp)
-    except: return {}
+        with open(f, 'r') as fp:
+            return json.load(fp)
+    except:
+        return {}
+
 def _load_history():
-    f = _get_history_file()
-    if not f.exists(): return []
-    try: 
-        with open(f, 'r') as fp: return json.load(fp)
-    except: return []
+    settings = load_settings()
+    return settings.get("update_history", [])
+
 def save_settings(data):
     f = _get_settings_file()
     f.parent.mkdir(parents=True, exist_ok=True)
     current_settings = load_settings()
     current_settings.update(data)
-    with open(f, 'w') as fp: json.dump(current_settings, fp, indent=2)
+    with open(f, 'w') as fp:
+        json.dump(current_settings, fp, indent=2)
+
 def _save_history(hist):
-    f = _get_history_file()
-    f.parent.mkdir(parents=True, exist_ok=True)
-    with open(f, 'w') as fp: json.dump(hist, fp)
+    save_settings({"update_history": hist})
+
 def _check_rate_limit():
     hist = _load_history()
-    if len(hist) < 3: return True
-    if ttime() - hist[0] < 3600: return False
-    return True
+    if not hist:
+        return False
+    if time.time() - hist[-1] < 180:
+        return True
+    return False
+
 def _record_update_timestamp():
     hist = _load_history()
-    hist.append(ttime())
-    if len(hist) > 3: hist = hist[-3:]
+    hist.append(time.time())
+    if len(hist) > 1:
+        hist = hist[-1:]
     _save_history(hist)
+
 def update_file(local_file: P, sha_file: P, force: bool = False) -> bool:
-    if not force and not _check_rate_limit():
-        print(f"{Iro(FGColor.BRIGHT_MAGENTA, '更新頻度制限')}: 直近1時間以内に3回更新されています。しばらくお待ちください。")
+    if not force and _check_rate_limit():
+        print(f"{Iro(FGColor.BRIGHT_MAGENTA, 'スキップ')} : {Iro(FGColor.BRIGHT_CYAN, '前回チェックから3分経過していないため')}")
         return False
     try:
         url = f"https://api.github.com/repos/{OWNER}/{REPO}/commits"
@@ -84,16 +95,9 @@ def update_file(local_file: P, sha_file: P, force: bool = False) -> bool:
     except Exception as e:
         print(f"{TAG_ERROR} 更新チェック中にエラーが発生しました: {e}")
         return False
-def ensure_source_file() -> P:
-    data_dir = get_data_dir()
-    local_file = data_dir / path.basename(FILE_PATH)
-    sha_file = local_file.with_suffix(local_file.suffix + ".sha")
-    if not local_file.exists():
-        print("ローカルにファイルが存在しません。GitHubから取得します。")
-        update_file(local_file, sha_file, force=True)
-    return local_file
+
 def score2color(score, global_max_score):
-    s=max(0, min(score, global_max_score))
+    s=max(0, min(score, global_max_score)) if global_max_score else score
     if s<51:
         red, green, blue = 189, 55, 55
     elif s < 151:
@@ -108,6 +112,7 @@ def score2color(score, global_max_score):
             t2 = (t - 0.4) / 0.6
             red, green, blue = 55, int(189 + (108 - 189) * t2), 189
     return ColorRGB(red, green, blue)
+
 class IntegratedCompatibilitySearcher:
     def __init__(self, source_file_path: str):
         self.source_path = P(source_file_path)
@@ -119,20 +124,29 @@ class IntegratedCompatibilitySearcher:
         self._load_data_from_source()
         self.excluded_chars: Set[str] = set()
         self.last_exclude_file_path: Optional[str] = None
+    
     def _get_2d_idx(self, N: int, i: int, j: int) -> int:
         return i * N - i * (i + 1) // 2 + j - i - 1
+    
     def _get_3d_idx(self, N: int, i: int, j: int, k: int) -> int:
-        return comb(N, 3) - comb(N - i, 3) + comb(N - i - 1, 2) - comb(N - j, 2) + (k - j - 1)
+        return math.comb(N, 3) - math.comb(N - i, 3) + math.comb(N - i - 1, 2) - math.comb(N - j, 2) + (k - j - 1)
+    
     def _load_data_from_source(self):
-        if not self.source_path.exists(): raise FileNotFoundError(f"{Iro(FGColor.RED, 'ソースファイルが見つかりません')}: {self.source_path}")
+        if not self.source_path.exists():
+            raise FileNotFoundError(f"{Iro(FGColor.RED, 'ソースファイルが見つかりません')}: {self.source_path}")
         try:
-            with open(self.source_path, 'r', encoding='utf-8') as f: content = f.read()
+            with open(self.source_path, 'r', encoding='utf-8') as f:
+                content = f.read()
+            self.character_data.clear()
+            self.element_scores.clear()
             chara_match = search(r'const val chara: String = """(.*?)"""', content, DOTALL)
-            if not chara_match: raise ValueError(f"{Iro(FGColor.RED, 'ソースファイル内に \'const val chara\' の定義が見つかりません。')}")
+            if not chara_match:
+                raise ValueError(f"{Iro(FGColor.RED, 'ソースファイル内に \'const val chara\' の定義が見つかりません。')}")
             chara_lines = chara_match.group(1).strip().split('\n')
             for line in chara_lines:
                 line = line.strip()
-                if not line or ':' not in line: continue
+                if not line or ':' not in line:
+                    continue
                 name, elements_str = line.split(':', 1)
                 name = name.strip()
                 elements = {elem.strip() for elem in elements_str.split(',') if elem.strip()}
@@ -140,18 +154,22 @@ class IntegratedCompatibilitySearcher:
             self.characters = list(self.character_data.keys())
             print(f"{TAG_OK} キャラクターデータ読み込み: {len(self.characters)}キャラクター")
             relation_match = search(r'const val relation: String = """(.*?)"""', content, DOTALL)
-            if not relation_match: raise ValueError(f"{Iro(FGColor.RED, 'ソースファイル内に \'const val relation\' の定義が見つかりません。')}")
+            if not relation_match:
+                raise ValueError(f"{Iro(FGColor.RED, 'ソースファイル内に \'const val relation\' の定義が見つかりません。')}")
             relation_lines = relation_match.group(1).strip().split('\n')
             for line in relation_lines:
                 line = line.strip()
-                if not line or ':' not in line: continue
+                if not line or ':' not in line:
+                    continue
                 element, score_str = line.split(':', 1)
                 try:
                     self.element_scores[element.strip()] = int(score_str.strip())
                 except ValueError: print(f"{TAG_CAUTION} : 要素 '{element}' の点数 '{score_str}' を数値に変換できませんでした。")
             print(f"{TAG_OK} 要素スコアデータ読み込み: {len(self.element_scores)}要素")
             self._build_bitmasks()
-        except Exception as e: raise RuntimeError(f"{TAG_ERROR} ソースファイルの解析中にエラーが発生しました: {e}")
+        except Exception as e:
+            raise RuntimeError(f"{TAG_ERROR} ソースファイルの解析中にエラーが発生しました: {e}")
+        
     def _load_excluded_characters(self, file_path: str) -> bool:
         try:
             clean_path = file_path.strip('"\'')
@@ -169,7 +187,10 @@ class IntegratedCompatibilitySearcher:
         except Exception as e:
             print(f"{TAG_ERROR}: 除外キャラクターファイルの読み込み中にエラーが発生しました: {e}")
             return False
-    def _get_available_characters(self) -> List[str]: return [c for c in self.characters if c not in self.excluded_chars]
+        
+    def _get_available_characters(self) -> List[str]:
+        return [c for c in self.characters if c not in self.excluded_chars]
+    
     def build_and_save_matrix(self, cache_path: str):
         N = len(self.characters)
         ba_2d = bitarray()
@@ -192,19 +213,23 @@ class IntegratedCompatibilitySearcher:
                     score = self._calc_score_from_mask(m12 & self.character_masks[c3])
                     ba_3d.extend(int2ba(score, length=6))
         full_ba = ba_2d + ba_3d
-        compressed_data = compress(full_ba.tobytes())
-        with open(cache_path, 'wb') as file: file.write(compressed_data)
+        compressed_data = pyzstd.compress(full_ba.tobytes())
+        with open(cache_path, 'wb') as file:
+            file.write(compressed_data)
         print(f"{TAG_OK} キャッシュの保存が完了しました")
+
     def load_matrix(self, cache_path: str) -> bool:
         try:
-            with open(cache_path, 'rb') as file: compressed_data = file.read()
-            decompressed_data = decompress(compressed_data)
+            with open(cache_path, 'rb') as file:
+                compressed_data = file.read()
+            decompressed_data = pyzstd.decompress(compressed_data)
             full_ba = bitarray()
             full_ba.frombytes(decompressed_data)
             N = len(self.characters)
-            num_2d = comb(N, 2)
-            expected_bits = (num_2d + comb(N, 3)) * 6
-            if len(full_ba) < expected_bits: return False
+            num_2d = math.comb(N, 2)
+            expected_bits = (num_2d + math.comb(N, 3)) * 6
+            if len(full_ba) < expected_bits:
+                return False
             self.ba_2d = full_ba[:num_2d * 6]
             self.ba_3d = full_ba[num_2d * 6:]
             self.char_to_index = {c: i for i, c in enumerate(self.characters)}
@@ -214,6 +239,7 @@ class IntegratedCompatibilitySearcher:
         except Exception as e:
             print(f"{TAG_ERROR} キャッシュの読み込みに失敗しました: {e}")
             return False
+        
     def _build_bitmasks(self):
         all_elements = sorted(list(set().union(*self.character_data.values())))
         element_map = {e: i for i, e in enumerate(all_elements)}
@@ -224,27 +250,38 @@ class IntegratedCompatibilitySearcher:
             for e in elems:
                 if e in element_map: mask |= (1 << element_map[e])
             self.character_masks[name] = mask
+
     def _original_common_elements_score(self, chars: List[str]) -> int:
-        if not chars: return 0
+        if not chars:
+            return 0
         first = chars[0]
-        if first not in self.character_masks: return 0
+        if first not in self.character_masks:
+            return 0
         mask = self.character_masks[first]
         for c in chars[1:]:
-            if c not in self.character_masks: return 0
+            if c not in self.character_masks:
+                return 0
             mask &= self.character_masks[c]
-            if mask == 0: return 0
+            if mask == 0:
+                return 0
         return self._calc_score_from_mask(mask)
+    
     def _common_elements_score(self, chars: List[str]) -> int:
         n_chars = len(chars)
-        if n_chars == 0: return 0
-        if n_chars == 1: return self._calc_score_from_mask(self.character_masks.get(chars[0], 0))
-        if not getattr(self, 'has_matrix_cache', False): return self._original_common_elements_score(chars)
+        if n_chars == 0:
+            return 0
+        if n_chars == 1:
+            return self._calc_score_from_mask(self.character_masks.get(chars[0], 0))
+        if not getattr(self, 'has_matrix_cache', False):
+            return self._original_common_elements_score(chars)
         indices = []
         for c in chars:
-            if c not in self.char_to_index: return self._original_common_elements_score(chars)
+            if c not in self.char_to_index:
+                return self._original_common_elements_score(chars)
             indices.append(self.char_to_index[c])
         indices.sort()
-        if len(set(indices)) < n_chars: return 0
+        if len(set(indices)) < n_chars:
+            return 0
         N = len(self.characters)
         if n_chars == 2:
             idx = self._get_2d_idx(N, indices[0], indices[1])
@@ -254,6 +291,7 @@ class IntegratedCompatibilitySearcher:
             return ba2int(self.ba_3d[idx * 6 : (idx + 1) * 6])
         else:
             return self._original_common_elements_score(chars)
+        
     def _calc_score_from_mask(self, mask: int) -> int:
         score = 0
         while mask:
@@ -261,9 +299,9 @@ class IntegratedCompatibilitySearcher:
             score += self.bit_scores[lowbit.bit_length() - 1]
             mask ^= lowbit
         return score
-    def _get_branch_candidates(self, v1: str, vp: str, available_chars: List[str], fixed_g1: Optional[str] = None, fixed_g2: Optional[str] = None) -> Tuple[int, List[Tuple[str, str, int]]]:
+    
+    def _get_branch_candidates(self, v1: str, vp: str, domain_g1: List[str], domain_g2: List[str], fixed_g1: Optional[str] = None, fixed_g2: Optional[str] = None) -> Tuple[int, List[Tuple[str, str, int]]]:
         candidates = []
-        possible_grandparents = [g for g in available_chars if g not in (v1, vp)]
         if fixed_g1 and fixed_g2:
             s1 = self._common_elements_score([v1, vp, fixed_g1])
             s2 = self._common_elements_score([v1, vp, fixed_g2])
@@ -271,51 +309,82 @@ class IntegratedCompatibilitySearcher:
             return total, [(min(fixed_g1, fixed_g2), max(fixed_g1, fixed_g2), total)]
         elif fixed_g1 or fixed_g2:
             fixed_g = fixed_g1 if fixed_g1 else fixed_g2
+            domain_g = domain_g2 if fixed_g1 else domain_g1
+            possible_g = [g for g in domain_g if g not in (v1, vp)]
             s1 = self._common_elements_score([v1, vp, fixed_g])
-            for g in possible_grandparents:
+            for g in possible_g:
                 if g == fixed_g: continue
                 s2 = self._common_elements_score([v1, vp, g])
-                total = s1 + s2
-                candidates.append((min(fixed_g, g), max(fixed_g, g), total))
+                candidates.append((min(fixed_g, g), max(fixed_g, g), s1 + s2))
         else:
+            possible_g1 = [g for g in domain_g1 if g not in (v1, vp)]
+            possible_g2 = [g for g in domain_g2 if g not in (v1, vp)]
             base_mask = self.character_masks.get(v1, 0) & self.character_masks.get(vp, 0)
-            single_scores = []
-            for g in possible_grandparents:
-                mask = base_mask & self.character_masks.get(g, 0)
-                score = self._calc_score_from_mask(mask)
-                single_scores.append((score, g))
-            single_scores.sort(key=lambda x: x[0], reverse=True)
-            for i in range(len(single_scores)):
-                s1, g1 = single_scores[i]
-                for j in range(i + 1, len(single_scores)):
-                    s2, g2 = single_scores[j]
-                    candidates.append((min(g1, g2), max(g1, g2), s1 + s2)) 
+            if possible_g1 == possible_g2:
+                single_scores = []
+                for g in possible_g1:
+                    mask = base_mask & self.character_masks.get(g, 0)
+                    single_scores.append((self._calc_score_from_mask(mask), g))
+                single_scores.sort(key=lambda x: x[0], reverse=True)
+                for i in range(len(single_scores)):
+                    s1, g1 = single_scores[i]
+                    for j in range(i + 1, len(single_scores)):
+                        s2, g2 = single_scores[j]
+                        candidates.append((min(g1, g2), max(g1, g2), s1 + s2))
+            else:
+                g1_scores = [(self._calc_score_from_mask(base_mask & self.character_masks.get(g, 0)), g) for g in possible_g1]
+                g2_scores = [(self._calc_score_from_mask(base_mask & self.character_masks.get(g, 0)), g) for g in possible_g2]
+                for s1, g1 in g1_scores:
+                    for s2, g2 in g2_scores:
+                        if g1 == g2: continue
+                        candidates.append((min(g1, g2), max(g1, g2), s1 + s2))
+                unique_cands = {}
+                for g1, g2, s in candidates:
+                    if (g1, g2) not in unique_cands or unique_cands[(g1, g2)] < s:
+                        unique_cands[(g1, g2)] = s
+                candidates = [(g1, g2, s) for (g1, g2), s in unique_cands.items()]
         sorted_candidates = sorted(candidates, key=lambda x: x[2], reverse=True)
         max_score = sorted_candidates[0][2] if sorted_candidates else 0
         return max_score, sorted_candidates
-    def solve_tree_puzzle(self, fixed_nodes: Dict[int, str], allow_duplicates: bool, max_results: int = 10, time_limit: int = 120, max_per_parent: Optional[int] = None) -> List[Dict]:
-        start_time = ttime()
+    
+    def solve_tree_puzzle(self, fixed_nodes: Dict[int, str], allow_duplicates: bool, max_results: int = 10, time_limit: int = 120, max_per_parent: Optional[int] = None, domain_nodes: Dict[int, List[str]] = None) -> List[Dict]:
+        if domain_nodes is None: domain_nodes = {}
+        start_time = time.time()
         available_chars = self._get_available_characters()
         v1 = fixed_nodes.get(1)
         if not v1: raise ValueError("The root node (1) is required.")
-        v2_domain = [fixed_nodes[2]] if 2 in fixed_nodes else available_chars
-        v3_domain = [fixed_nodes[3]] if 3 in fixed_nodes else available_chars
+        v2_domain = [fixed_nodes[2]] if 2 in fixed_nodes else domain_nodes.get(2, available_chars)
+        v3_domain = [fixed_nodes[3]] if 3 in fixed_nodes else domain_nodes.get(3, available_chars)
+        domain_4 = domain_nodes.get(4, available_chars)
+        domain_5 = domain_nodes.get(5, available_chars)
+        domain_6 = domain_nodes.get(6, available_chars)
+        domain_7 = domain_nodes.get(7, available_chars)
         left_branch_info = {}
         for vp in v2_domain:
             if vp == v1: continue
-            left_branch_info[vp] = self._get_branch_candidates(v1, vp, available_chars, fixed_nodes.get(4), fixed_nodes.get(5))
+            left_branch_info[vp] = self._get_branch_candidates(v1, vp, domain_4, domain_5, fixed_nodes.get(4), fixed_nodes.get(5))
+
         right_branch_info = {}
         for vp in v3_domain:
             if vp == v1: continue
-            right_branch_info[vp] = self._get_branch_candidates(v1, vp, available_chars, fixed_nodes.get(6), fixed_nodes.get(7))
-        is_symmetric_search = not any(k in fixed_nodes for k in [2, 3, 4, 5, 6, 7])
+            right_branch_info[vp] = self._get_branch_candidates(v1, vp, domain_6, domain_7, fixed_nodes.get(6), fixed_nodes.get(7))
+
+        is_symmetric_search = (
+            not any(k in fixed_nodes for k in [2, 3, 4, 5, 6, 7]) and
+            domain_nodes.get(2) == domain_nodes.get(3) and
+            domain_nodes.get(4) == domain_nodes.get(6) and
+            domain_nodes.get(5) == domain_nodes.get(7)
+        )
         parent_pairs = []
         v1_pair_cache = {vp: self._common_elements_score([v1, vp]) for vp in available_chars}
         for v2 in v2_domain:
-            if v2 == v1: continue
+            if v2 == v1:
+                continue
             for v3 in v3_domain:
-                if v3 in (v1, v2): continue
-                if is_symmetric_search and v2 > v3: continue
+                if v3 in (v1, v2):
+                    continue
+                if is_symmetric_search and v2 > v3:
+                    continue
                 base = v1_pair_cache[v2] + v1_pair_cache[v3] + self._common_elements_score([v2, v3])
                 ub = base + left_branch_info[v2][0] + right_branch_info[v3][0]
                 parent_pairs.append((ub, base, v2, v3))
@@ -325,54 +394,67 @@ class IntegratedCompatibilitySearcher:
         count = 0
         for ub, base, v2, v3 in parent_pairs:
             count += 1
-            if count % 100 == 0 and ttime() - start_time > time_limit:
+            if count % 100 == 0 and time.time() - start_time > time_limit:
                 print("The time limit has been reached.")
                 break
-            if len(results) >= max_results and ub <= min_score_in_k: break
+            if len(results) >= max_results and ub <= min_score_in_k:
+                break
             pair_count = 0
             for v4, v5, s_left in left_branch_info[v2][1]:
-                if max_per_parent is not None and pair_count >= max_per_parent: break
-                if len(results) >= max_results and (base + s_left + right_branch_info[v3][0]) <= min_score_in_k: break
+                if max_per_parent is not None and pair_count >= max_per_parent:
+                    break
+                if len(results) >= max_results and (base + s_left + right_branch_info[v3][0]) <= min_score_in_k:
+                    break
                 for v6, v7, s_right in right_branch_info[v3][1]:
                     total_score = base + s_left + s_right
-                    if len(results) >= max_results and total_score <= min_score_in_k: break
+                    if len(results) >= max_results and total_score <= min_score_in_k:
+                        break
                     left_branch = (v2, v4, v5)
                     right_branch = (v3, v6, v7)
                     if left_branch > right_branch: left_branch, right_branch = right_branch, left_branch
                     assignment = (v1, left_branch[0], right_branch[0], left_branch[1], left_branch[2], right_branch[1], right_branch[2])
-                    if not allow_duplicates and len(set(assignment)) < 7: continue
+                    if not allow_duplicates and len(set(assignment)) < 7:
+                        continue
                     is_added = False
                     if len(results) < max_results:
-                        heappush(results, (total_score, assignment))
+                        heapq.heappush(results, (total_score, assignment))
                         is_added = True
                     elif total_score > min_score_in_k:
-                        heapreplace(results, (total_score, assignment))
+                        heapq.heapreplace(results, (total_score, assignment))
                         min_score_in_k = results[0][0]
                         is_added = True
-                    if len(results) >= max_results: min_score_in_k = results[0][0]
+                    if len(results) >= max_results:
+                        min_score_in_k = results[0][0]
                     if is_added:
                         pair_count += 1
-                        if max_per_parent is not None and pair_count >= max_per_parent: break
+                        if max_per_parent is not None and pair_count >= max_per_parent:
+                            break
         final_list = sorted(results, key=lambda x: x[0], reverse=True)
         return [{"score": r[0], "assignment": r[1]} for r in final_list]
+    
     def search_by_root(self, root_character: str, allow_duplicates: bool, **kwargs) -> List[Dict]:
         fixed = {1: root_character}
         return self.solve_tree_puzzle(fixed, allow_duplicates, **kwargs)
+    
     def search_best_grandparents(self, root_character: str, parent1: str, parent2: str, allow_duplicates: bool, **kwargs) -> List[Dict]:
         p1, p2 = min(parent1, parent2), max(parent1, parent2)
         fixed = {1: root_character, 2: p1, 3: p2}
         return self.solve_tree_puzzle(fixed, allow_duplicates, **kwargs)
-    def search_puzzle_path(self, root_character: str, partial_nodes: Dict[int, str], allow_duplicates: bool, **kwargs) -> List[Dict]:
+    
+    def search_puzzle_path(self, root_character: str, partial_nodes: Dict[int, str], allow_duplicates: bool, domain_nodes: Dict[int, List[str]] = None, **kwargs) -> List[Dict]:
         fixed = {1: root_character}
         fixed.update(partial_nodes)
-        return self.solve_tree_puzzle(fixed, allow_duplicates, **kwargs)
+        return self.solve_tree_puzzle(fixed, allow_duplicates, domain_nodes=domain_nodes, **kwargs)
+    
     def create_default_exclusion_file(self):
         output_path = P.cwd() / "default_excluded.txt"
         try:
-            with open(output_path, 'w', encoding='utf-8') as f: f.write(",\n".join(self.characters))
+            with open(output_path, 'w', encoding='utf-8') as f:
+                f.write(",\n".join(self.characters))
             print(f"{TAG_OK}デフォルト除外ファイルを作成しました: {output_path}")
         except Exception as e:
             print(f"{TAG_ERROR}ファイル作成中にエラーが発生しました: {e}")
+            
     def print_results(self, results: List[Dict], max_display: int = 5):
         sys.stdout.flush()
         if not results:
@@ -406,29 +488,76 @@ class IntegratedCompatibilitySearcher:
             print()
         sys.stdout.flush()
 def main():
+    local_file = get_data_dir() / path.basename(FILE_PATH)
+    sha_file = local_file.with_suffix(local_file.suffix + ".sha")
+    
+    is_updated = False
+    if not local_file.exists():
+        print("ローカルにファイルが存在しません。GitHubから取得します。")
+        is_updated = update_file(local_file, sha_file, force=True)
+    else:
+        is_updated = update_file(local_file, sha_file)
+
     try:
-        source_path = ensure_source_file()
-        searcher = IntegratedCompatibilitySearcher(str(source_path))
+        searcher = IntegratedCompatibilitySearcher(str(local_file))
     except (FileNotFoundError, ValueError, RuntimeError) as e:
         print(f"{TAG_ERROR}: {e}")
         return
     except Exception as e:
         print(f"{TAG_ERROR}: {e}")
         return
+
     cache_file = _get_cache_file()
-    if cache_file.exists():
+    settings = load_settings()
+    needs_max_calc = is_updated or ("global_max_score" not in settings)
+
+    if is_updated or not cache_file.exists():
+        searcher.build_and_save_matrix(cache_file)
+        searcher.load_matrix(cache_file)
+    elif cache_file.exists():
         try:
             searcher.load_matrix(cache_file)
         except Exception as e:
             print(f"{TAG_ERROR}: キャッシュの読み込み中にエラーが発生しました: {e}")
             return
-    settings = load_settings()
+
+    if needs_max_calc:
+        print(f"\n{TAG_INFO} {Iro(Style.SLOW_BLINK, '少々お待ちください...')}")
+        backup_excludes = searcher.excluded_chars.copy()
+        searcher.excluded_chars = set()
+        global_max_score = settings.get("global_max_score", 0)
+        total_chars = len(searcher.characters)
+        max_pair_score = 0
+        for i in range(total_chars):
+            c1 = searcher.characters[i]
+            for j in range(i + 1, total_chars):
+                c2 = searcher.characters[j]
+                s = searcher._common_elements_score([c1, c2])
+                if s > max_pair_score:
+                    max_pair_score = s
+        for i, chara in enumerate(searcher.characters):
+            max_s_v1 = max((searcher._common_elements_score([chara, x]) for x in searcher.characters if x != chara), default=0)
+            theoretical_ub = 6 * max_s_v1 + max_pair_score
+            if theoretical_ub <= global_max_score:
+                print(f"\r {i+1}/{total_chars}", end="", flush=True) # print(f"\r進捗: {i+1}/{total_chars} (暫定最大スコア: {global_max_score})", end="", flush=True)
+                continue
+            results = searcher.search_by_root(root_character=chara, allow_duplicates=False, max_results=1, time_limit=10)
+            if results:
+                score = results[0]['score']
+                if score > global_max_score:
+                    global_max_score = score
+            print(f"\r {i+1}/{total_chars}", end="", flush=True) # print(f"\r進捗: {i+1}/{total_chars} (暫定最大スコア: {global_max_score})", end="", flush=True)
+        print(f"\n{TAG_OK}") # print(f"\n{TAG_OK} 最大スコアを算出・保存しました: {global_max_score}")
+        save_settings({"global_max_score": global_max_score})
+        searcher.excluded_chars = backup_excludes
+    # else: print(f"{TAG_INFO} 現在の最大スコア基準値: {settings.get('global_max_score')}")
+
     last_exclude_path = settings.get("last_exclude_path")
     path_to_load = None
     if last_exclude_path and P(last_exclude_path).exists():
         prompt = f"前回使用した除外ファイルを読み込みますか？ (y:はい / n:いいえ / パス入力:別ファイル指定) [{last_exclude_path}]: "
         user_input = input(prompt).strip()
-        user_input = normalize('NFKC', user_input)
+        user_input = unicodedata.normalize('NFKC', user_input)
         if user_input.lower() == 'y' or user_input == '':
             path_to_load = last_exclude_path
         elif user_input.lower() != 'n':
@@ -446,13 +575,12 @@ def main():
         print("2. 最適祖父母探索 (子と親を指定して祖父母を探す)")
         print("3. 任意探索 (子と任意の親・祖父母を指定して最適な穴埋めを探す)")
         print("")
-        print("8. 除外設定ファイルのデフォルト作成")
-        print("9. データファイル更新チェック")
+        print("9. 除外設定ファイルのデフォルト作成")
         print("")
         print("0. 終了")
         sys.stdout.flush()
         mode = input("実行するモードを選択してください: ").strip()
-        mode = normalize('NFKC', mode)
+        mode = unicodedata.normalize('NFKC', mode)
         if mode == "0":
             print("プログラムを終了します。")
             break
@@ -466,7 +594,8 @@ def main():
             max_per_parent = None
             while True:
                 max_per_parent_input = input("同一の親ペアからの最大選出数 (無制限ならEnter, 1以上の整数): ").strip()
-                if not max_per_parent_input: break
+                if not max_per_parent_input:
+                    break
                 if max_per_parent_input.isdigit() and int(max_per_parent_input) >= 1:
                     max_per_parent = int(max_per_parent_input)
                     break
@@ -497,68 +626,39 @@ def main():
             if root_character not in searcher.characters:
                 print(f"{TAG_ERROR}: そのキャラクターは存在しません。")
                 continue
-            print("固定したいポジションがあればキャラクター名を入力してください（指定しない場合はEnter）")
+            print("固定したいキャラクター名、またはキャラクターリストのTXTファイルパスを入力してください。")
+            print("指定しない場合はEnterを押してください。")
             partial_nodes = {}
+            domain_nodes = {}
             node_labels = {2: "左の親 (v2)", 3: "右の親 (v3)", 4: "左の祖父母1 (v4)", 5: "左の祖父母2 (v5)", 6: "右の祖父母1 (v6)", 7: "右の祖父母2 (v7)"}
             for k, label in node_labels.items():
                 val = input(f"{label}: ").strip()
                 if val:
-                    if val in searcher.characters:
-                        partial_nodes[k] = val
+                    val_clean = val.strip('"\'')
+                    if val_clean in searcher.characters:
+                        partial_nodes[k] = val_clean
+                    elif P(val_clean).is_file():
+                        try:
+                            with open(val_clean, 'r', encoding='utf-8') as f:
+                                content = f.read()
+                                raw_chars = [c.strip() for c in content.replace('\n', ',').split(',') if c.strip()]
+                                valid_chars = [c for c in raw_chars if c in searcher.characters and c not in searcher.excluded_chars]
+                                if valid_chars:
+                                    domain_nodes[k] = list(set(valid_chars))
+                                    print(f"{TAG_OK} {len(domain_nodes[k])} 人のキャラクターを読み込みました。")
+                                else:
+                                    print(f"{TAG_ERROR} ファイル内に有効なキャラクターが見つかりませんでした。制限なしで探索します。")
+                        except Exception as e:
+                            print(f"{TAG_ERROR} ファイル読み込みエラー: {e}。制限なしで探索します。")
                     else:
-                        print(f"{TAG_CAUTION}: '{val}' は存在しないため無視されます。")
+                        print(f"{TAG_CAUTION}: '{val}' はキャラクター名でも有効なファイルパスでもないため無視されます。")
             allow_dup_input = input("重複を許可しますか？ (y/n): ").strip().lower()
             allow_duplicates = True if allow_dup_input == 'y' else False
-            print(f"探索開始 (頂点: {root_character}, 固定ノード数: {len(partial_nodes)})")
-            results = searcher.search_puzzle_path(root_character, partial_nodes, allow_duplicates, max_results=10)
+            print(f"探索開始 (頂点: {root_character}, 固定ノード数: {len(partial_nodes)}, ドメイン制限ノード数: {len(domain_nodes)})")
+            results = searcher.search_puzzle_path(root_character, partial_nodes, allow_duplicates, domain_nodes=domain_nodes, max_results=10)
             searcher.print_results(results, max_display=10)
-        elif mode == "8":
-            searcher.create_default_exclusion_file()
         elif mode == "9":
-            local_file = get_data_dir() / path.basename(FILE_PATH)
-            sha_file = local_file.with_suffix(local_file.suffix + ".sha")
-            is_updated = update_file(local_file, sha_file)
-            if is_updated:
-                try:
-                    searcher._load_data_from_source()
-                    print(f"{TAG_OK} データを再読み込みしました。")
-                except Exception as e:
-                    print(f"{TAG_ERROR} 再読み込み中にエラーが発生しました: {e}")
-            settings = load_settings()
-            needs_max_calc = is_updated or ("global_max_score" not in settings)
-            if is_updated or not cache_file.exists():
-                searcher.build_and_save_matrix(cache_file)
-                searcher.load_matrix(cache_file)
-            if needs_max_calc:
-                print(f"\n{TAG_INFO} {Iro(Style.SLOW_BLINK, 'カラーバー用の理論上最大スコアを算出しています（少し時間がかかります）...')}")
-                backup_excludes = searcher.excluded_chars.copy()
-                searcher.excluded_chars = set()
-                global_max_score = 0
-                total_chars = len(searcher.characters)
-                max_pair_score = 0
-                for i in range(total_chars):
-                    c1 = searcher.characters[i]
-                    for j in range(i + 1, total_chars):
-                        c2 = searcher.characters[j]
-                        s = searcher._common_elements_score([c1, c2])
-                        if s > max_pair_score: max_pair_score = s
-                for i, chara in enumerate(searcher.characters):
-                    max_s_v1 = max((searcher._common_elements_score([chara, x]) for x in searcher.characters if x != chara), default=0)
-                    theoretical_ub = 6 * max_s_v1 + max_pair_score
-                    if theoretical_ub <= global_max_score:
-                        print(f"\r進捗: {i+1}/{total_chars} (暫定最大スコア: {global_max_score})", end="", flush=True)
-                        continue
-                    results = searcher.search_by_root(root_character=chara, allow_duplicates=False, max_results=1, time_limit=10)
-                    if results:
-                        score = results[0]['score']
-                        if score > global_max_score:
-                            global_max_score = score
-                    print(f"\r進捗: {i+1}/{total_chars} (暫定最大スコア: {global_max_score})", end="", flush=True)
-                print(f"\n{TAG_OK} 最大スコアを算出・保存しました: {global_max_score}")
-                save_settings({"global_max_score": global_max_score})
-                searcher.excluded_chars = backup_excludes
-            else:
-                print(f"{TAG_INFO} 更新なし。現在の最大スコア基準値: {settings.get('global_max_score')}")
-        else: print("無効なモードが選択されました。0から3の間で選択してください。")
+            searcher.create_default_exclusion_file()
+        else: print("無効なモードが選択されました。")
 if __name__ == "__main__":
     main()

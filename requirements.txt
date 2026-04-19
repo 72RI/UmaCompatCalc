@@ -1,0 +1,14 @@
+# 必須
+pathlib
+requests
+Iro
+PrettyPrintTree
+bitarray
+pyzstd
+cmd2<2
+
+# ビルドする場合
+# nuitka
+
+# 依存ライブラリを揃えたい場合
+# cmd2-ansi
