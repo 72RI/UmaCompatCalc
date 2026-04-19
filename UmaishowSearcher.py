@@ -1,30 +1,31 @@
-import time, heapq, json, math
+import json, sys
+from time import time as ttime
 from os import path, environ
 from re import search, DOTALL
 from pathlib import Path as P
 from typing import List, Dict, Set, Optional, Tuple
 from requests import get
+from heapq import heappush, heapreplace
 from iro import Iro, ColorRGB, FGColor, Style
 from PrettyPrint import PrettyPrintTree
 from bitarray import bitarray
 from bitarray.util import int2ba, ba2int
+from pyzstd import compress, decompress
+from math import comb
+from unicodedata import normalize
 OWNER = "mee1080"
 REPO = "umaishow"
 BRANCH = "main"
 FILE_PATH = "core/src/commonMain/kotlin/io/github/mee1080/umaishow/data/Source.kt"
-APP_NAME = "UmaishowSearcher"
+APP_NAME = "UmaSearch"
 TAG_OK = Iro([FGColor.GREEN, "[OK] "], collect_styles_first=False).str
 TAG_CAUTION = Iro([FGColor.YELLOW, "[CAUTION] "], collect_styles_first=False).str
 TAG_ERROR = Iro([FGColor.RED, "[ERROR] "], collect_styles_first=False).str
 TAG_INFO = Iro([FGColor.BLUE, "[INFO] "], collect_styles_first=False).str
-def get_data_dir():
-    return P(environ.get("LOCALAPPDATA", P.home())) / APP_NAME
-def _get_settings_file():
-    return get_data_dir() / "settings.json"
-def _get_history_file():
-    return get_data_dir() / "update_history.json"
-def _get_cache_file():
-    return get_data_dir() / "matrix_cache.bin"
+def get_data_dir(): return P(environ.get("LOCALAPPDATA", P.home())) / APP_NAME
+def _get_settings_file(): return get_data_dir() / "settings.json"
+def _get_history_file(): return get_data_dir() / "update_history.json"
+def _get_cache_file(): return get_data_dir() / "matrix_cache.bin"
 def load_settings():
     f = _get_settings_file()
     if not f.exists(): return {}
@@ -50,11 +51,11 @@ def _save_history(hist):
 def _check_rate_limit():
     hist = _load_history()
     if len(hist) < 3: return True
-    if time.time() - hist[0] < 3600: return False
+    if ttime() - hist[0] < 3600: return False
     return True
 def _record_update_timestamp():
     hist = _load_history()
-    hist.append(time.time())
+    hist.append(ttime())
     if len(hist) > 3: hist = hist[-3:]
     _save_history(hist)
 def update_file(local_file: P, sha_file: P, force: bool = False) -> bool:
@@ -93,36 +94,19 @@ def ensure_source_file() -> P:
     return local_file
 def score2color(score, global_max_score):
     s=max(0, min(score, global_max_score))
-    if s<=50:
-        t=s/50.0
-        red=255
-        green=int(165*t)
-        blue=0
-    elif s<=150:
-        t=(s-51)/99.0
-        if t<0.5:
-            t2=t/0.5
-            red=255
-            green=int(165+(255-165)*t2)
-            blue=0
-        else:
-            t2=(t-0.5)/0.5
-            red=int(255+(144-255)*t2)
-            green=int(255+(238-255)*t2)
-            blue=int(144*t2)
+    if s<51:
+        red, green, blue = 189, 55, 55
+    elif s < 151:
+        red, green, blue = 189, 189, 55
     else:
         max_s = max(global_max_score, 151)
         t = (s - 151) / (max_s - 151) if max_s > 151 else 1.0
-        if t < 0.5:
-            t2 = t / 0.5
-            red   = int(144 + (0   - 144) * t2)
-            green = int(238 + (128 - 238) * t2)
-            blue  = int(144 * t2)
+        if t < 0.4:
+            t2 = t / 0.4
+            red, green, blue = 55, 189, int(135 + (189 - 135) * t2)
         else:
-            t2 = (t - 0.5) / 0.5
-            red   = 0
-            green = int(165 + (255 - 165) * t2)
-            blue  = int(255 * t2)
+            t2 = (t - 0.4) / 0.6
+            red, green, blue = 55, int(189 + (108 - 189) * t2), 189
     return ColorRGB(red, green, blue)
 class IntegratedCompatibilitySearcher:
     def __init__(self, source_file_path: str):
@@ -138,7 +122,7 @@ class IntegratedCompatibilitySearcher:
     def _get_2d_idx(self, N: int, i: int, j: int) -> int:
         return i * N - i * (i + 1) // 2 + j - i - 1
     def _get_3d_idx(self, N: int, i: int, j: int, k: int) -> int:
-        return math.comb(N, 3) - math.comb(N - i, 3) + math.comb(N - i - 1, 2) - math.comb(N - j, 2) + (k - j - 1)
+        return comb(N, 3) - comb(N - i, 3) + comb(N - i - 1, 2) - comb(N - j, 2) + (k - j - 1)
     def _load_data_from_source(self):
         if not self.source_path.exists(): raise FileNotFoundError(f"{Iro(FGColor.RED, 'ソースファイルが見つかりません')}: {self.source_path}")
         try:
@@ -186,8 +170,7 @@ class IntegratedCompatibilitySearcher:
             print(f"{TAG_ERROR}: 除外キャラクターファイルの読み込み中にエラーが発生しました: {e}")
             return False
     def _get_available_characters(self) -> List[str]: return [c for c in self.characters if c not in self.excluded_chars]
-    def build_and_save_matrix(self):
-        f = _get_cache_file()
+    def build_and_save_matrix(self, cache_path: str):
         N = len(self.characters)
         ba_2d = bitarray()
         ba_3d = bitarray()
@@ -209,17 +192,18 @@ class IntegratedCompatibilitySearcher:
                     score = self._calc_score_from_mask(m12 & self.character_masks[c3])
                     ba_3d.extend(int2ba(score, length=6))
         full_ba = ba_2d + ba_3d
-        with open(f, 'wb') as f: full_ba.tofile(f)
+        compressed_data = compress(full_ba.tobytes())
+        with open(cache_path, 'wb') as file: file.write(compressed_data)
         print(f"{TAG_OK} キャッシュの保存が完了しました")
-    def load_matrix(self) -> bool:
-        f = _get_cache_file()
-        if not f.exists(): return False
+    def load_matrix(self, cache_path: str) -> bool:
         try:
+            with open(cache_path, 'rb') as file: compressed_data = file.read()
+            decompressed_data = decompress(compressed_data)
             full_ba = bitarray()
-            with open(f, 'rb') as f: full_ba.fromfile(f)
+            full_ba.frombytes(decompressed_data)
             N = len(self.characters)
-            num_2d = math.comb(N, 2)
-            expected_bits = (num_2d + math.comb(N, 3)) * 6
+            num_2d = comb(N, 2)
+            expected_bits = (num_2d + comb(N, 3)) * 6
             if len(full_ba) < expected_bits: return False
             self.ba_2d = full_ba[:num_2d * 6]
             self.ba_3d = full_ba[num_2d * 6:]
@@ -310,13 +294,12 @@ class IntegratedCompatibilitySearcher:
         max_score = sorted_candidates[0][2] if sorted_candidates else 0
         return max_score, sorted_candidates
     def solve_tree_puzzle(self, fixed_nodes: Dict[int, str], allow_duplicates: bool, max_results: int = 10, time_limit: int = 120, max_per_parent: Optional[int] = None) -> List[Dict]:
-        start_time = time.time()
+        start_time = ttime()
         available_chars = self._get_available_characters()
         v1 = fixed_nodes.get(1)
         if not v1: raise ValueError("The root node (1) is required.")
         v2_domain = [fixed_nodes[2]] if 2 in fixed_nodes else available_chars
         v3_domain = [fixed_nodes[3]] if 3 in fixed_nodes else available_chars
-        print("Precompute the maximum value of the branch...")
         left_branch_info = {}
         for vp in v2_domain:
             if vp == v1: continue
@@ -337,13 +320,12 @@ class IntegratedCompatibilitySearcher:
                 ub = base + left_branch_info[v2][0] + right_branch_info[v3][0]
                 parent_pairs.append((ub, base, v2, v3))
         parent_pairs.sort(key=lambda x: x[0], reverse=True)
-        print(f"Number of parent pairs to search: {len(parent_pairs)}")
         results = []
         min_score_in_k = -1
         count = 0
         for ub, base, v2, v3 in parent_pairs:
             count += 1
-            if count % 100 == 0 and time.time() - start_time > time_limit:
+            if count % 100 == 0 and ttime() - start_time > time_limit:
                 print("The time limit has been reached.")
                 break
             if len(results) >= max_results and ub <= min_score_in_k: break
@@ -361,10 +343,10 @@ class IntegratedCompatibilitySearcher:
                     if not allow_duplicates and len(set(assignment)) < 7: continue
                     is_added = False
                     if len(results) < max_results:
-                        heapq.heappush(results, (total_score, assignment))
+                        heappush(results, (total_score, assignment))
                         is_added = True
                     elif total_score > min_score_in_k:
-                        heapq.heapreplace(results, (total_score, assignment))
+                        heapreplace(results, (total_score, assignment))
                         min_score_in_k = results[0][0]
                         is_added = True
                     if len(results) >= max_results: min_score_in_k = results[0][0]
@@ -392,6 +374,7 @@ class IntegratedCompatibilitySearcher:
         except Exception as e:
             print(f"{TAG_ERROR}ファイル作成中にエラーが発生しました: {e}")
     def print_results(self, results: List[Dict], max_display: int = 5):
+        sys.stdout.flush()
         if not results:
             print(f"{TAG_CAUTION}結果が見つかりませんでした。")
             return
@@ -401,12 +384,7 @@ class IntegratedCompatibilitySearcher:
             def __init__(self, val):
                 self.val = val
                 self.children = []
-        pt = PrettyPrintTree(
-            lambda x: x.children,
-            lambda x: x.val,
-            color='',
-            orientation=PrettyPrintTree.Horizontal
-        )
+        pt = PrettyPrintTree(lambda x: x.children, lambda x: x.val, color='', orientation=PrettyPrintTree.Horizontal)
         print("="*20 + "  探索結果  " + "="*20)
         for i, tree in enumerate(results[:max_display]):
             assignment = tree['assignment']
@@ -426,6 +404,7 @@ class IntegratedCompatibilitySearcher:
             n3.children = [n6, n7]
             pt(n1)
             print()
+        sys.stdout.flush()
 def main():
     try:
         source_path = ensure_source_file()
@@ -436,12 +415,20 @@ def main():
     except Exception as e:
         print(f"{TAG_ERROR}: {e}")
         return
+    cache_file = _get_cache_file()
+    if cache_file.exists():
+        try:
+            searcher.load_matrix(cache_file)
+        except Exception as e:
+            print(f"{TAG_ERROR}: キャッシュの読み込み中にエラーが発生しました: {e}")
+            return
     settings = load_settings()
     last_exclude_path = settings.get("last_exclude_path")
     path_to_load = None
     if last_exclude_path and P(last_exclude_path).exists():
         prompt = f"前回使用した除外ファイルを読み込みますか？ (y:はい / n:いいえ / パス入力:別ファイル指定) [{last_exclude_path}]: "
         user_input = input(prompt).strip()
+        user_input = normalize('NFKC', user_input)
         if user_input.lower() == 'y' or user_input == '':
             path_to_load = last_exclude_path
         elif user_input.lower() != 'n':
@@ -452,15 +439,20 @@ def main():
         if searcher._load_excluded_characters(path_to_load):
             save_settings({"last_exclude_path": searcher.last_exclude_file_path})
     while True:
+        sys.stdout.flush()
         print("\n")
         print("="*20 + " モード選択 " + "="*20)
         print("1. 頂点指定探索 (子を指定して親・祖父母を探す)")
         print("2. 最適祖父母探索 (子と親を指定して祖父母を探す)")
         print("3. 任意探索 (子と任意の親・祖父母を指定して最適な穴埋めを探す)")
+        print("")
         print("8. 除外設定ファイルのデフォルト作成")
         print("9. データファイル更新チェック")
+        print("")
         print("0. 終了")
+        sys.stdout.flush()
         mode = input("実行するモードを選択してください: ").strip()
+        mode = normalize('NFKC', mode)
         if mode == "0":
             print("プログラムを終了します。")
             break
@@ -534,8 +526,7 @@ def main():
                     print(f"{TAG_ERROR} 再読み込み中にエラーが発生しました: {e}")
             settings = load_settings()
             needs_max_calc = is_updated or ("global_max_score" not in settings)
-            cache_file = str(get_data_dir() / "matrix_cache.bin")
-            if is_updated or not searcher.load_matrix(cache_file):
+            if is_updated or not cache_file.exists():
                 searcher.build_and_save_matrix(cache_file)
                 searcher.load_matrix(cache_file)
             if needs_max_calc:
