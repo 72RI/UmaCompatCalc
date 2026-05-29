@@ -1,0 +1,1253 @@
+import json, time, sys, os
+from typing import List, Dict, Set, Optional, Tuple
+from re import search, DOTALL
+from math import comb as nCr
+from pathlib import Path as P
+from requests import get
+from heapq import heappush, heapreplace
+from bitarray import bitarray
+from bitarray.util import int2ba, ba2int
+from compression.zstd import compress, decompress
+from PySide6.QtCore import Qt, QRect, QSize, QPoint, QPropertyAnimation, Signal, QTimer, QEasingCurve, QThread, QAbstractAnimation
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QGridLayout, QScrollArea,QPushButton, QSizePolicy, QLayout, QLabel, QVBoxLayout,QGraphicsOpacityEffect, QFrame, QComboBox, QHBoxLayout, QFileDialog, QStyle,QSpinBox, QCheckBox
+
+OWNER = "mee1080"
+REPO = "umaishow"
+BRANCH = "main"
+FILE_PATH = "core/src/commonMain/kotlin/io/github/mee1080/umaishow/data/Source.kt"
+APP_NAME = "UmaSearch"
+
+TARGET_CELLS = {(0, 0), (0, 1), (0, 2),
+                                (1, 2),
+                        (2, 1), (2, 2),
+                                (3, 2)}
+
+CHECK_GROUPS = [[(0,0), (0,1), (0,2)],
+                [(0,0), (0,1), (1,2)],
+                [(0,0), (2,1), (2,2)],
+                [(0,0), (2,1), (3,2)],
+                [(0,1), (2,1)],
+                [(0,2), (1,2)],
+                [(2,2), (3,2)]]
+
+NODE_MAPPING = {(0, 1): 2, (0, 2): 4,
+                           (1, 2): 5,
+                (2, 1): 3, (2, 2): 6,
+                           (3, 2): 7}
+
+def get_data_dir():
+    return P(os.environ.get("LOCALAPPDATA", P.home())) / APP_NAME
+
+def _get_settings_file():
+    return get_data_dir() / "settings.json"
+
+def _get_cache_file():
+    return get_data_dir() / "matrix_cache.bin"
+
+def load_settings():
+    f = _get_settings_file()
+    if not f.exists():
+        return {}
+    try:
+        with open(f, 'r') as fp:
+            return json.load(fp)
+    except:
+        return {}
+
+def _load_history():
+    settings = load_settings()
+    return settings.get("update_history", [])
+
+def save_settings(data):
+    f = _get_settings_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    current_settings = load_settings()
+    current_settings.update(data)
+    with open(f, 'w') as fp:
+        json.dump(current_settings, fp, indent=2)
+
+def _save_history(hist):
+    save_settings({"update_history": hist})
+
+def _is_rate_limited():
+    hist = _load_history()
+    if not hist:
+        return False
+    if time.time() - hist[-1] < 180:
+        return True
+    return False
+
+def _record_update_timestamp():
+    hist = _load_history()
+    hist.append(time.time())
+    if len(hist) > 1:
+        hist = hist[-1:]
+    _save_history(hist)
+
+def update_file(local_file: P, sha_file: P, force: bool = False) -> bool:
+    if not force and _is_rate_limited():
+        print("スキップ : 前回チェックから3分経過していないため")
+        return False
+    try:
+        url = f"https://api.github.com/repos/{OWNER}/{REPO}/commits"
+        params = {"path": FILE_PATH, "per_page": 1, "sha": BRANCH}
+        r = get(url, params=params)
+        r.raise_for_status()
+        _record_update_timestamp()
+        latest_sha = r.json()[0]["sha"]
+        local_sha = sha_file.read_text().strip() if sha_file.exists() else None
+        if local_sha != latest_sha:
+            print("更新あり → ダウンロードします")
+            raw_url = f"https://raw.githubusercontent.com/{OWNER}/{REPO}/{BRANCH}/{FILE_PATH}"
+            data = get(raw_url).text
+            local_file.parent.mkdir(parents=True, exist_ok=True)
+            local_file.write_text(data, encoding="utf-8")
+            sha_file.write_text(latest_sha)
+            return True
+        else:
+            print("更新なし")
+            return False
+    except Exception as e:
+        print(f"更新チェック中にエラーが発生しました: {e}")
+        return False
+
+class CompatibilitySearcher:
+    def __init__(self, source_file_path: str):
+        self.source_path = P(source_file_path)
+        self.character_data: Dict[str, Set[str]] = {}
+        self.element_scores: Dict[str, int] = {}
+        self.characters: List[str] = []
+        self.character_masks: Dict[str, int] = {}
+        self.bit_scores: List[int] = []
+        self._load_data_from_source()
+        self.excluded_chars: Set[str] = set()
+        self.last_exclude_file_path: Optional[str] = None
+    
+    def _get_2d_idx(self, N: int, i: int, j: int) -> int:
+        return i * N - i * (i + 1) // 2 + j - i - 1
+    
+    def _get_3d_idx(self, N: int, i: int, j: int, k: int) -> int:
+        return nCr(N, 3) - nCr(N - i, 3) + nCr(N - i - 1, 2) - nCr(N - j, 2) + (k - j - 1)
+    
+    def _load_data_from_source(self):
+        if not self.source_path.exists():
+            raise FileNotFoundError(f"ソースファイルが見つかりません: {self.source_path}")
+        try:
+            with open(self.source_path, 'r', encoding='utf-8') as f:
+                content = f.read()
+            self.character_data.clear()
+            self.element_scores.clear()
+            chara_match = search(r'const val chara: String = """(.*?)"""', content, DOTALL)
+            if not chara_match:
+                raise ValueError("ソースファイル内に \'const val chara\' の定義が見つかりません。")
+            chara_lines = chara_match.group(1).strip().split('\n')
+            for line in chara_lines:
+                line = line.strip()
+                if not line or ':' not in line:
+                    continue
+                name, elements_str = line.split(':', 1)
+                name = name.strip()
+                elements = {elem.strip() for elem in elements_str.split(',') if elem.strip()}
+                self.character_data[name] = elements
+            self.characters = list(self.character_data.keys())
+            print(f"キャラクターデータ読み込み: {len(self.characters)}キャラクター")
+            relation_match = search(r'const val relation: String = """(.*?)"""', content, DOTALL)
+            if not relation_match:
+                raise ValueError("ソースファイル内に \'const val relation\' の定義が見つかりません。")
+            relation_lines = relation_match.group(1).strip().split('\n')
+            for line in relation_lines:
+                line = line.strip()
+                if not line or ':' not in line:
+                    continue
+                element, score_str = line.split(':', 1)
+                try:
+                    self.element_scores[element.strip()] = int(score_str.strip())
+                except ValueError:
+                    print(f"要素 '{element}' の点数 '{score_str}' を数値に変換できませんでした。")
+            print(f"要素スコアデータ読み込み: {len(self.element_scores)}要素")
+            self._build_bitmasks()
+        except Exception as e:
+            raise RuntimeError(f"ソースファイルの解析中にエラーが発生しました: {e}")
+    
+    def _load_excluded_characters(self, file_path: str) -> bool:
+        try:
+            clean_path = file_path.strip('"\'')
+            abs_path = str(P(clean_path).resolve())
+            with open(abs_path, 'r', encoding='utf-8') as f:
+                content = f.read()
+                excluded = {name.strip() for name in content.split(',') if name.strip()}
+                self.excluded_chars = excluded
+                self.last_exclude_file_path = abs_path
+                print(f"除外キャラクターを読み込みました: {len(self.excluded_chars)}人")
+                return True
+        except FileNotFoundError:
+            print(f"除外キャラクターファイルが見つかりません: {file_path}")
+            return False
+        except Exception as e:
+            print(f"除外キャラクターファイルの読み込み中にエラーが発生しました: {e}")
+            return False
+    
+    def _get_available_characters(self) -> List[str]:
+        return [c for c in self.characters if c not in self.excluded_chars]
+    
+    def build_and_save_matrix(self, cache_path: str):
+        N = len(self.characters)
+        ba_2d = bitarray()
+        ba_3d = bitarray()
+        for i in range(N):
+            c1 = self.characters[i]
+            m1 = self.character_masks[c1]
+            for j in range(i + 1, N):
+                c2 = self.characters[j]
+                score = self._calc_score_from_mask(m1 & self.character_masks[c2])
+                ba_2d.extend(int2ba(score, length=8))
+        for i in range(N):
+            c1 = self.characters[i]
+            m1 = self.character_masks[c1]
+            for j in range(i + 1, N):
+                c2 = self.characters[j]
+                m12 = m1 & self.character_masks[c2]
+                for k in range(j + 1, N):
+                    c3 = self.characters[k]
+                    score = self._calc_score_from_mask(m12 & self.character_masks[c3])
+                    ba_3d.extend(int2ba(score, length=8))
+        full_ba = ba_2d + ba_3d
+        compressed_data = compress(full_ba.tobytes())
+        with open(cache_path, 'wb') as file:
+            file.write(compressed_data)
+        print(f"キャッシュの保存が完了しました")
+    
+    def load_matrix(self, cache_path: str) -> bool:
+        try:
+            with open(cache_path, 'rb') as file:
+                compressed_data = file.read()
+            decompressed_data = decompress(compressed_data)
+            full_ba = bitarray()
+            full_ba.frombytes(decompressed_data)
+            N = len(self.characters)
+            num_2d = nCr(N, 2)
+            expected_bits = (num_2d + nCr(N, 3)) * 8
+            if len(full_ba) < expected_bits:
+                return False
+            self.ba_2d = full_ba[:num_2d * 8]
+            self.ba_3d = full_ba[num_2d * 8:]
+            self.char_to_index = {c: i for i, c in enumerate(self.characters)}
+            self.has_matrix_cache = True
+            print(f"キャッシュを読み込みました")
+            return True
+        except Exception as e:
+            print(f"キャッシュの読み込みに失敗しました: {e}")
+            return False
+    
+    def _build_bitmasks(self):
+        all_elements = sorted(list(set().union(*self.character_data.values())))
+        element_map = {e: i for i, e in enumerate(all_elements)}
+        self.bit_scores = [self.element_scores.get(e, 1) for e in all_elements]
+        self.character_masks = {}
+        for name, elems in self.character_data.items():
+            mask = 0
+            for e in elems:
+                if e in element_map: mask |= (1 << element_map[e])
+            self.character_masks[name] = mask
+    
+    def _common_elements_score(self, chars: List[str]) -> int:
+        n_chars = len(chars)
+        if n_chars == 0:
+            return 0
+        if n_chars == 1:
+            return self._calc_score_from_mask(self.character_masks.get(chars[0], 0))
+        def fallback_score():
+            first = chars[0]
+            if first not in self.character_masks:
+                return 0
+            mask = self.character_masks[first]
+            for c in chars[1:]:
+                if c not in self.character_masks:
+                    return 0
+                mask &= self.character_masks[c]
+                if mask == 0:
+                    return 0
+            return self._calc_score_from_mask(mask)
+        if not getattr(self, 'has_matrix_cache', False):
+            return fallback_score()
+        indices = []
+        for c in chars:
+            if c not in self.char_to_index:
+                return fallback_score()
+            indices.append(self.char_to_index[c])
+        indices.sort()
+        if len(set(indices)) < n_chars:
+            return 0
+        N = len(self.characters)
+        if n_chars == 2:
+            idx = self._get_2d_idx(N, indices[0], indices[1])
+            return ba2int(self.ba_2d[idx * 8 : (idx + 1) * 8])
+        elif n_chars == 3:
+            idx = self._get_3d_idx(N, indices[0], indices[1], indices[2])
+            return ba2int(self.ba_3d[idx * 8 : (idx + 1) * 8])
+        else:
+            return fallback_score()
+    
+    def _calc_score_from_mask(self, mask: int) -> int:
+        score = 0
+        while mask:
+            lowbit = mask & -mask
+            score += self.bit_scores[lowbit.bit_length() - 1]
+            mask ^= lowbit
+        return score
+    
+    def _get_branch_candidates(self, v1: str, vp: str, domain_g1: List[str], domain_g2: List[str], fixed_g1: Optional[str] = None, fixed_g2: Optional[str] = None) -> Tuple[int, List[Tuple[str, str, int]]]:
+        candidates = []
+        if fixed_g1 and fixed_g2:
+            s1 = self._common_elements_score([v1, vp, fixed_g1])
+            s2 = self._common_elements_score([v1, vp, fixed_g2])
+            total = s1 + s2
+            return total, [(min(fixed_g1, fixed_g2), max(fixed_g1, fixed_g2), total)]
+        elif fixed_g1 or fixed_g2:
+            fixed_g = fixed_g1 if fixed_g1 else fixed_g2
+            if fixed_g is None:
+                return 0, []
+            domain_g = domain_g2 if fixed_g1 else domain_g1
+            possible_g = [g for g in domain_g if g not in (v1, vp)]
+            s1 = self._common_elements_score([v1, vp, fixed_g])
+            for g in possible_g:
+                if g == fixed_g:
+                    continue
+                s2 = self._common_elements_score([v1, vp, g])
+                candidates.append((min(fixed_g, g), max(fixed_g, g), s1 + s2))
+        else:
+            possible_g1 = [g for g in domain_g1 if g not in (v1, vp)]
+            possible_g2 = [g for g in domain_g2 if g not in (v1, vp)]
+            base_mask = self.character_masks.get(v1, 0) & self.character_masks.get(vp, 0)
+            if possible_g1 == possible_g2:
+                single_scores = []
+                for g in possible_g1:
+                    mask = base_mask & self.character_masks.get(g, 0)
+                    single_scores.append((self._calc_score_from_mask(mask), g))
+                single_scores.sort(key=lambda x: x[0], reverse=True)
+                for i in range(len(single_scores)):
+                    s1, g1 = single_scores[i]
+                    for j in range(i + 1, len(single_scores)):
+                        s2, g2 = single_scores[j]
+                        candidates.append((min(g1, g2), max(g1, g2), s1 + s2))
+            else:
+                g1_scores = [(self._calc_score_from_mask(base_mask & self.character_masks.get(g, 0)), g) for g in possible_g1]
+                g2_scores = [(self._calc_score_from_mask(base_mask & self.character_masks.get(g, 0)), g) for g in possible_g2]
+                for s1, g1 in g1_scores:
+                    for s2, g2 in g2_scores:
+                        if g1 == g2:
+                            continue
+                        candidates.append((min(g1, g2), max(g1, g2), s1 + s2))
+                unique_cands = {}
+                for g1, g2, s in candidates:
+                    if (g1, g2) not in unique_cands or unique_cands[(g1, g2)] < s:
+                        unique_cands[(g1, g2)] = s
+                candidates = [(g1, g2, s) for (g1, g2), s in unique_cands.items()]
+        sorted_candidates = sorted(candidates, key=lambda x: x[2], reverse=True)
+        max_score = sorted_candidates[0][2] if sorted_candidates else 0
+        return max_score, sorted_candidates
+    
+    def solve_tree_puzzle(self, fixed_nodes: Dict[int, str], allow_duplicates: bool, max_results: int = 10, time_limit: int = 120, max_per_parent: Optional[int] = None, domain_nodes: Optional[Dict[int, List[str]]] = None) -> List[Dict]:
+        if domain_nodes is None:
+            domain_nodes = {}
+        start_time = time.time()
+        available_chars = self._get_available_characters()
+        v1 = fixed_nodes.get(1)
+        if not v1:
+            raise ValueError("The root node (1) is required.")
+        v2_domain = [fixed_nodes[2]] if 2 in fixed_nodes else domain_nodes.get(2, available_chars)
+        v3_domain = [fixed_nodes[3]] if 3 in fixed_nodes else domain_nodes.get(3, available_chars)
+        domain_4 = domain_nodes.get(4, available_chars)
+        domain_5 = domain_nodes.get(5, available_chars)
+        domain_6 = domain_nodes.get(6, available_chars)
+        domain_7 = domain_nodes.get(7, available_chars)
+        left_branch_info = {}
+        for vp in v2_domain:
+            if vp == v1:
+                continue
+            left_branch_info[vp] = self._get_branch_candidates(v1, vp, domain_4, domain_5, fixed_nodes.get(4), fixed_nodes.get(5))
+        right_branch_info = {}
+        for vp in v3_domain:
+            if vp == v1:
+                continue
+            right_branch_info[vp] = self._get_branch_candidates(v1, vp, domain_6, domain_7, fixed_nodes.get(6), fixed_nodes.get(7))
+        is_symmetric_search = (not any(k in fixed_nodes for k in [2, 3, 4, 5, 6, 7]) and domain_nodes.get(2) == domain_nodes.get(3) and domain_nodes.get(4) == domain_nodes.get(6) and domain_nodes.get(5) == domain_nodes.get(7))
+        parent_pairs = []
+        v1_pair_cache = {vp: self._common_elements_score([v1, vp]) for vp in available_chars}
+        for v2 in v2_domain:
+            if v2 == v1:
+                continue
+            for v3 in v3_domain:
+                if v3 in (v1, v2):
+                    continue
+                if is_symmetric_search and v2 > v3:
+                    continue
+                base = v1_pair_cache[v2] + v1_pair_cache[v3] + self._common_elements_score([v2, v3])
+                ub = base + left_branch_info[v2][0] + right_branch_info[v3][0]
+                parent_pairs.append((ub, base, v2, v3))
+        parent_pairs.sort(key=lambda x: x[0], reverse=True)
+        results = []
+        min_score_in_k = -1
+        count = 0
+        for ub, base, v2, v3 in parent_pairs:
+            count += 1
+            if count % 100 == 0 and time.time() - start_time > time_limit:
+                print("The time limit has been reached.")
+                break
+            if len(results) >= max_results and ub <= min_score_in_k:
+                break
+            pair_count = 0
+            for v4, v5, s_left in left_branch_info[v2][1]:
+                if max_per_parent is not None and pair_count >= max_per_parent:
+                    break
+                if len(results) >= max_results and (base + s_left + right_branch_info[v3][0]) <= min_score_in_k:
+                    break
+                for v6, v7, s_right in right_branch_info[v3][1]:
+                    total_score = base + s_left + s_right
+                    if len(results) >= max_results and total_score <= min_score_in_k:
+                        break
+                    left_branch = (v2, v4, v5)
+                    right_branch = (v3, v6, v7)
+                    if left_branch > right_branch:
+                        left_branch, right_branch = right_branch, left_branch
+                    assignment = (v1, left_branch[0], right_branch[0], left_branch[1], left_branch[2], right_branch[1], right_branch[2])
+                    if not allow_duplicates and len(set(assignment)) < 7:
+                        continue
+                    is_added = False
+                    if len(results) < max_results:
+                        heappush(results, (total_score, assignment))
+                        is_added = True
+                    elif total_score > min_score_in_k:
+                        heapreplace(results, (total_score, assignment))
+                        min_score_in_k = results[0][0]
+                        is_added = True
+                    if len(results) >= max_results:
+                        min_score_in_k = results[0][0]
+                    if is_added:
+                        pair_count += 1
+                        if max_per_parent is not None and pair_count >= max_per_parent:
+                            break
+        final_list = sorted(results, key=lambda x: x[0], reverse=True)
+        return [{"score": r[0], "assignment": r[1]} for r in final_list]
+    
+    def search_puzzle_path(self, root_character: str, partial_nodes: Dict[int, str], allow_duplicates: bool, domain_nodes: Optional[Dict[int, List[str]]] = None, **kwargs) -> List[Dict]:
+        fixed = {1: root_character}
+        fixed.update(partial_nodes)
+        return self.solve_tree_puzzle(fixed, allow_duplicates, domain_nodes=domain_nodes, **kwargs)
+    
+    def create_default_exclusion_file(self):
+        output_path = P.cwd() / "default_excluded.txt"
+        try:
+            with open(output_path, 'w', encoding='utf-8') as f:
+                f.write(",\n".join(self.characters))
+            print(f"デフォルト除外ファイルを作成しました: {output_path}")
+        except Exception as e:
+            print(f"ファイル作成中にエラーが発生しました: {e}")
+
+class AnimatedFlowLayout(QLayout):
+    def __init__(self, parent=None, margin=-1, h_spacing=-1, v_spacing=-1):
+        super().__init__(parent)
+        if margin != -1: self.setContentsMargins(margin, margin, margin, margin)
+        self._h_spacing = h_spacing
+        self._v_spacing = v_spacing
+        self._item_list = []
+    
+    def addItem(self, item):
+        self._item_list.append(item)
+    
+    def count(self):
+        return len(self._item_list)
+    
+    def itemAt(self, index):
+        return self._item_list[index] if 0 <= index < len(self._item_list) else None
+    
+    def takeAt(self, index):
+        return self._item_list.pop(index) if 0 <= index < len(self._item_list) else None
+    
+    def clear_items(self):
+        while self.count():
+            item = self.takeAt(0)
+            if item is None:
+                continue
+            widget = item.widget()
+            if widget:
+                widget.deleteLater()
+    
+    def expandingDirections(self):
+        return Qt.Orientation(0)
+    
+    def hasHeightForWidth(self):
+        return True
+    
+    def heightForWidth(self, width):
+        return self._do_layout(QRect(0, 0, width, 0), True)
+    
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self._do_layout(rect, False)
+    
+    def sizeHint(self):
+        return self.minimumSize()
+    
+    def minimumSize(self):
+        size = QSize()
+        for item in self._item_list: size = size.expandedTo(item.minimumSize())
+        margins = self.contentsMargins()
+        size += QSize(margins.left() + margins.right(), margins.top() + margins.bottom())
+        return size
+    
+    def _do_layout(self, rect, test_only):
+        x, y = rect.x(), rect.y()
+        line_height = 0
+        spacing = self._h_spacing if self._h_spacing != -1 else 10
+        v_spacing = self._v_spacing if self._v_spacing != -1 else 10
+        for item in self._item_list:
+            widget = item.widget()
+            next_x = x + item.sizeHint().width() + spacing
+            if next_x - spacing > rect.right() and line_height > 0:
+                x = rect.x()
+                y = y + line_height + v_spacing
+                next_x = x + item.sizeHint().width() + spacing
+                line_height = 0
+            if not test_only and widget:
+                target_rect = QRect(QPoint(x, y), item.sizeHint())
+                if widget.geometry() != target_rect:
+                    if not hasattr(widget, "_pos_anim"):
+                        widget._pos_anim = QPropertyAnimation(widget, b"geometry")
+                        widget._pos_anim.setDuration(300)
+                        widget._pos_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+                    if widget._pos_anim.endValue() != target_rect:
+                        widget._pos_anim.stop()
+                        widget._pos_anim.setStartValue(widget.geometry())
+                        widget._pos_anim.setEndValue(target_rect)
+                        widget._pos_anim.start()
+            x = next_x
+            line_height = max(line_height, item.sizeHint().height())
+        return y + line_height - rect.y()
+
+class ResultGridWidget(QWidget):
+    def __init__(self, data_dict, is_thumbnail=True, parent=None):
+        super().__init__(parent)
+        grid = QGridLayout(self)
+        grid.setContentsMargins(5, 5, 5, 5) if not is_thumbnail else grid.setContentsMargins(2, 2, 2, 2)
+        grid.setSpacing(5) if not is_thumbnail else grid.setSpacing(2)
+        font_size = "10px" if is_thumbnail else "16px"
+        label_style = f"font-size: {font_size}; font-weight: bold; border: 1px solid #ddd; background: #fafafa; border-radius: 3px;"
+        for row in range(4):
+            for col in range(3):
+                if (row, col) in TARGET_CELLS:
+                    val = data_dict.get((row, col), "")
+                    label = QLabel(val)
+                    label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                    if val:
+                        label.setStyleSheet(label_style)
+                    else:
+                        label.setStyleSheet("background: transparent; border: none;")
+                    grid.addWidget(label, row, col)
+                else:
+                    spacer = QWidget()
+                    grid.addWidget(spacer, row, col)
+
+class ClickableBox(QWidget):
+    clicked = Signal(str, object) 
+    def __init__(self, title, result_data, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setObjectName("ClickableBox")
+        self.title = title
+        self.result_data = result_data
+        self.setFixedSize(220, 140)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(5, 5, 5, 5)
+        self.title_label = QLabel(title)
+        self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.title_label.setStyleSheet("""
+            font-weight: bold; font-size: 12px; border:none; background:transparent;
+        """)
+        layout.addWidget(self.title_label)
+        self.grid_widget = ResultGridWidget(result_data, is_thumbnail=True)
+        layout.addWidget(self.grid_widget)
+        self.setStyleSheet("""
+            #ClickableBox { background-color: white; border: 1px solid #ccc; border-radius: 8px; }
+            #ClickableBox:hover { background-color: #f0f0f0; border: 1px solid #999; }
+        """)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+    
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.title, self.result_data)
+        super().mousePressEvent(event)
+
+class LightboxOverlay(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.hide()
+        self.opacity_effect = QGraphicsOpacityEffect(self)
+        self.setGraphicsEffect(self.opacity_effect)
+        self.anim = QPropertyAnimation(self.opacity_effect, b"opacity")
+        self.anim.setDuration(250)
+        self.anim.finished.connect(self._on_anim_finished)
+        layout = QVBoxLayout(self)
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.popup_box = QFrame()
+        self.popup_box.setFixedSize(500, 400)
+        self.popup_box.setStyleSheet("""
+            QFrame { background-color: white; border-radius: 12px; border: 1px solid #ccc; }
+        """)
+        self.popup_layout = QVBoxLayout(self.popup_box)
+        self.title_label = QLabel("タイトル")
+        self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.title_label.setStyleSheet("""
+            font-size: 24px; font-weight: bold; border: none;
+        """)
+        self.popup_layout.addWidget(self.title_label)
+        self.grid_container = QVBoxLayout()
+        self.popup_layout.addLayout(self.grid_container)
+        self.close_btn = QPushButton("閉じる")
+        self.close_btn.setFixedSize(100, 40)
+        self.close_btn.setStyleSheet("""
+            QPushButton { background-color: #eee; border-radius: 5px; font-weight: bold; }
+            QPushButton:pressed { padding-bottom: 1px; padding-right: 1px; }
+        """)
+        self.close_btn.clicked.connect(self.hide_popup)
+        self.popup_layout.addWidget(self.close_btn, alignment=Qt.AlignmentFlag.AlignHCenter)
+        layout.addWidget(self.popup_box)
+        self._is_closing = False
+    
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(0, 0, 0, 160))
+    
+    def mousePressEvent(self, event):
+        if not self.popup_box.geometry().contains(event.position().toPoint()):
+            self.hide_popup()
+        super().mousePressEvent(event)
+    
+    def show_popup(self, title, result_data):
+        self.title_label.setText(f"{title} の詳細")
+        while self.grid_container.count():
+            item = self.grid_container.takeAt(0)
+            widget = item.widget() if item else None
+            if widget:widget.deleteLater()
+        large_grid = ResultGridWidget(result_data, is_thumbnail=False)
+        self.grid_container.addWidget(large_grid)
+        parent_widget = self.parentWidget()
+        if parent_widget is not None:
+            self.resize(parent_widget.size())
+        self.show()
+        self.raise_()
+        self._is_closing = False
+        self.anim.setStartValue(0.0)
+        self.anim.setEndValue(1.0)
+        self.anim.start()
+    
+    def hide_popup(self):
+        if self._is_closing:
+            return
+        self._is_closing = True
+        self.anim.setStartValue(1.0)
+        self.anim.setEndValue(0.0)
+        self.anim.start()
+    
+    def _on_anim_finished(self):
+        if self._is_closing:
+            self.hide()
+
+class ToastNotification(QWidget):
+    closing = Signal(QWidget)
+    action_clicked = Signal(str)
+    def __init__(self, parent, message, duration=3000, actions=None):
+        super().__init__(parent)
+        self.duration = duration
+        self.current_target_pos = QPoint()
+        self.anim = None
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet("""
+            ToastNotification { background-color: #333333; border-radius: 8px; border: 1px solid #555; }
+            QPushButton { background-color: #555555; color: white; border: 1px solid #777777; border-radius: 4px; padding: 4px 12px; font-weight: bold; }
+            QPushButton:hover { background-color: #666666; }
+        """)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(15, 10, 15, 10)
+        self.label = QLabel(message)
+        self.label.setStyleSheet("""
+            color: white; font-weight: bold; border: none; background: transparent;
+        """)
+        layout.addWidget(self.label)
+        if actions:
+            btn_layout = QHBoxLayout()
+            btn_layout.setContentsMargins(0, 5, 0, 0)
+            btn_layout.addStretch()
+            for action_text in actions:
+                btn = QPushButton(action_text)
+                btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn.clicked.connect(lambda checked=False, text=action_text: self._on_action_clicked(text))
+                btn_layout.addWidget(btn)
+            layout.addLayout(btn_layout)
+        self.adjustSize()
+        self.hide()
+    
+    def _on_action_clicked(self, action_text):
+        self.action_clicked.emit(action_text)
+        self.slide_out()
+    
+    def start_auto_close(self):
+        if self.duration and self.duration > 0:
+            self.timer = QTimer(self)
+            self.timer.setSingleShot(True)
+            self.timer.timeout.connect(self.slide_out)
+            self.timer.start(self.duration)
+    
+    def slide_in(self, start_pos, target_pos):
+        self.current_target_pos = target_pos
+        self.move(start_pos)
+        self.show()
+        self.raise_()
+        self.anim = QPropertyAnimation(self, b"pos")
+        self.anim.setDuration(300)
+        self.anim.setStartValue(start_pos)
+        self.anim.setEndValue(target_pos)
+        self.anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.anim.start()
+        if self.duration and self.duration > 0:
+            self.timer = QTimer(self)
+            self.timer.setSingleShot(True)
+            self.timer.timeout.connect(self.slide_out)
+            self.timer.start(self.duration)
+    
+    def move_to(self, new_target_pos):
+        self.current_target_pos = new_target_pos
+        if self.anim and self.anim.state() == QAbstractAnimation.State.Running:
+            self.anim.stop()
+        self.anim = QPropertyAnimation(self, b"pos")
+        self.anim.setDuration(300)
+        self.anim.setStartValue(self.pos())
+        self.anim.setEndValue(new_target_pos)
+        self.anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.anim.start()
+    
+    def slide_out(self):
+        parent_widget = self.parentWidget()
+        if not parent_widget: return
+        self.closing.emit(self)
+        target_pos = QPoint(parent_widget.width() + 10, self.current_target_pos.y())
+        if self.anim and self.anim.state() == QAbstractAnimation.State.Running:
+            self.anim.stop()
+        self.anim = QPropertyAnimation(self, b"pos")
+        self.anim.setDuration(300)
+        self.anim.setStartValue(self.pos())
+        self.anim.setEndValue(target_pos)
+        self.anim.setEasingCurve(QEasingCurve.Type.InCubic)
+        self.anim.finished.connect(self._on_closed)
+        self.anim.start()
+    
+    def _on_closed(self):
+        self.hide()
+        self.deleteLater()
+
+class ToastManager:
+    def __init__(self, parent_widget):
+        self.parent_widget = parent_widget
+        self.active_toasts = []
+        self.spacing = 10
+    
+    def show_toast(self, message, duration=3000, actions=None, callback=None):
+        if duration == 0:
+            for t in list(self.active_toasts):
+                if "探索を開始しました" in t.label.text():
+                    t.slide_out()
+        toast = ToastNotification(self.parent_widget, message, duration, actions)
+        toast.closing.connect(self.remove_toast)
+        if callback:
+            toast.action_clicked.connect(callback)
+        parent_rect = self.parent_widget.rect()
+        target_x, target_y = parent_rect.width() - toast.width() - 20, parent_rect.height() - 20
+        for t in self.active_toasts:target_y -= (t.height() + self.spacing)
+        target_y -= toast.height()
+        start_x = parent_rect.width() + 10
+        start_pos, target_pos = QPoint(start_x, target_y), QPoint(target_x, target_y)
+        self.active_toasts.append(toast)
+        toast.slide_in(start_pos, target_pos)
+        return toast
+    
+    def remove_toast(self, toast):
+        if toast in self.active_toasts:
+            self.active_toasts.remove(toast)
+        self.rearrange_toasts()
+    
+    def rearrange_toasts(self):
+        parent_rect = self.parent_widget.rect()
+        target_y = parent_rect.height() - 20
+        for toast in self.active_toasts:
+            target_x = parent_rect.width() - toast.width() - 20
+            target_y -= toast.height()
+            new_pos = QPoint(target_x, target_y)
+            toast.move_to(new_pos)
+            target_y -= self.spacing
+    
+    def handle_resize(self):
+        self.rearrange_toasts()
+
+class SearchWorker(QThread):
+    finished_search = Signal(list)
+    error_occurred = Signal(str)
+    def __init__(self, searcher, root_character, partial_nodes, allow_duplicates, domain_nodes, max_per_parent, max_results):
+        super().__init__()
+        self.searcher = searcher
+        self.root_character = root_character
+        self.partial_nodes = partial_nodes
+        self.allow_duplicates = allow_duplicates
+        self.domain_nodes = domain_nodes
+        self.max_per_parent = max_per_parent
+        self.max_results = max_results
+    
+    def run(self):
+        try:
+            results = self.searcher.search_puzzle_path(self.root_character, self.partial_nodes, self.allow_duplicates, domain_nodes=self.domain_nodes, max_per_parent=self.max_per_parent, max_results=self.max_results)
+            self.finished_search.emit(results)
+        except Exception as e:
+            self.error_occurred.emit(str(e))
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setMinimumSize(800, 600)
+        self.setWindowTitle("UmaSearch GUI版")
+        self._search_start_toast = None
+        self._is_processing = False
+        self.searcher = None
+        self._expand_warned = False
+        central_widget = QWidget()
+        central_widget.setObjectName("CentralWidget")
+        central_widget.setStyleSheet("""
+            #CentralWidget { background-color: #FFE97F; }
+        """)
+        self.setCentralWidget(central_widget)
+        outer_grid = QGridLayout(central_widget)
+        outer_grid.setContentsMargins(10, 10, 10, 10)
+        row1_container = QWidget()
+        row1_container.setFixedHeight(120)
+        outer_grid.addWidget(row1_container, 0, 0)
+        outer_grid.setRowStretch(0, 0)
+        row1_grid = QGridLayout(row1_container)
+        row1_grid.setContentsMargins(0, 0, 0, 0)
+        col1_container = QWidget()
+        col1_container.setFixedWidth(560)
+        row1_grid.addWidget(col1_container, 0, 0)
+        grid_4x3 = QGridLayout(col1_container)
+        grid_4x3.setContentsMargins(0, 0, 0, 0)
+        grid_4x3.setSpacing(5)
+        grid_4x3.setColumnStretch(0, 1)
+        grid_4x3.setColumnStretch(1, 1)
+        grid_4x3.setColumnStretch(2, 1)
+        self.base_characters = ["未選択", "A", "B", "C", "D"]
+        self.combo_box_map = {} 
+        for row in range(4):
+            for col in range(3):
+                if (row, col) not in TARGET_CELLS:
+                    continue
+                cell_widget = QWidget()
+                cell_layout = QHBoxLayout(cell_widget)
+                cell_layout.setContentsMargins(0, 0, 0, 0)
+                cell_layout.setSpacing(2)
+                label_text = ["子:", "親:", "祖:"][col]
+                label = QLabel(label_text)
+                label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+                cell_layout.addWidget(label)
+                combo = QComboBox()
+                combo.addItems(self.base_characters)
+                combo.setEditable(False)
+                combo.setStyleSheet("background-color: white;")
+                self.combo_box_map[(row, col)] = combo 
+                combo.currentIndexChanged.connect(self.update_submit_button_state)
+                cell_layout.addWidget(combo)
+                if (row, col) != (0, 0):
+                    ref_btn = QPushButton()
+                    ref_btn.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon))
+                    ref_btn.setFixedSize(24, 24)
+                    ref_btn.clicked.connect(lambda chk=False, c=combo: self.open_file_dialog(c))
+                    ref_btn.setStyleSheet("""
+                        QPushButton:pressed { padding-bottom: 1px; padding-right: 1px; }
+                    """)
+                    cell_layout.addWidget(ref_btn)
+                grid_4x3.addWidget(cell_widget, row, col)
+        toggle_container = QWidget()
+        toggle_layout = QHBoxLayout(toggle_container)
+        toggle_layout.setContentsMargins(0, 0, 0, 0)
+        toggle_layout.setSpacing(2)
+        toggle_layout.addStretch()
+        toggle_label = QLabel("親祖の重複を許可:")
+        toggle_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        toggle_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        toggle_layout.addWidget(toggle_label)
+        self.toggle_btn = QPushButton()
+        self.toggle_btn.setCheckable(True)
+        toggle_off = "いいえ"
+        toggle_on = "はい"
+        self.toggle_btn.setText(toggle_off)
+        self.toggle_btn.setFixedWidth(self.toggle_btn.sizeHint().width())
+        def update_toggle(checked: bool):
+            self.toggle_btn.setText(toggle_on if checked else toggle_off)
+        self.toggle_btn.toggled.connect(update_toggle)
+        self.toggle_btn.setStyleSheet("""
+            QPushButton { background-color: white; border: 1px solid #ccc; border-radius: 4px; padding: 4px; }
+            QPushButton:hover { background-color: #f0f0f0; }
+            QPushButton:pressed { padding-bottom: 1px; padding-right: 1px; }
+            QPushButton:checked { background-color: #b2ebf2; border: 1px solid #0097a7; font-weight: bold; }
+            QPushButton:checked:hover { background-color: #a3dce3; }
+        """)
+        self.toggle_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        toggle_layout.addWidget(self.toggle_btn)
+        grid_4x3.addWidget(toggle_container, 1, 0)
+        spin_container = QWidget()
+        spin_layout = QHBoxLayout(spin_container)
+        spin_layout.setContentsMargins(0, 0, 0, 0)
+        spin_layout.setSpacing(2)
+        spin_layout.addStretch()
+        spin_label = QLabel("同一の親ペア数:")
+        spin_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        spin_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        spin_layout.addWidget(spin_label)
+        self.spin_box = QSpinBox()
+        self.spin_box.setRange(1, 10)
+        self.spin_box.setSingleStep(1)
+        self.spin_box.lineEdit().setReadOnly(True)
+        self.spin_box.setStyleSheet("background-color: white;")
+        self.spin_box.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        spin_layout.addWidget(self.spin_box)
+        grid_4x3.addWidget(spin_container, 2, 0)
+        reset_btn = QPushButton("すべて未選択に戻す")
+        reset_btn.setStyleSheet("""
+            QPushButton { background-color: white; border: 1px solid #ccc; border-radius: 4px; padding: 4px; }
+            QPushButton:hover { background-color: #f0f0f0; }
+            QPushButton:pressed { padding-bottom: 1px; padding-right: 1px; }
+        """)
+        reset_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        reset_btn.clicked.connect(self._reset_all_combos)
+        grid_4x3.addWidget(reset_btn, 3, 0)
+        col2_spacer = QWidget()
+        row1_grid.addWidget(col2_spacer, 0, 1)
+        col3_container = QWidget()
+        col3_container.setFixedWidth(160)
+        row1_grid.addWidget(col3_container, 0, 2)
+        grid_submit = QGridLayout(col3_container)
+        grid_submit.setContentsMargins(0, 0, 0, 0)
+        grid_submit.setSpacing(5)
+        self.create_excl_btn = QPushButton("除外ファイルの\n新規作成")
+        self.create_excl_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.create_excl_btn.setStyleSheet("""
+            QPushButton { background-color: white; border: 1px solid #ccc; border-radius: 4px; }
+            QPushButton:hover { background-color: #f0f0f0; }
+            QPushButton:pressed { padding-bottom: 1px; padding-right: 1px; }
+        """)
+        self.create_excl_btn.clicked.connect(self.create_default_exclusion_file)
+        grid_submit.addWidget(self.create_excl_btn, 0, 0, 1, 1)
+        expand_container = QWidget()
+        expand_layout = QHBoxLayout(expand_container)
+        expand_layout.setContentsMargins(0, 0, 0, 0)
+        expand_layout.setSpacing(2)
+        expand_layout.addStretch()
+        expand_label = QLabel("探索拡張:")
+        expand_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        expand_layout.addWidget(expand_label)
+        self.expand_cb = QCheckBox()
+        expand_layout.addWidget(self.expand_cb)
+        self.expand_spin = QSpinBox()
+        self.expand_spin.setRange(10, 100)
+        self.expand_spin.setSingleStep(1)
+        self.expand_spin.lineEdit().setReadOnly(True)
+        self.expand_spin.setEnabled(False)
+        self.expand_spin.setStyleSheet("background-color: white;")
+        self.expand_spin.valueChanged.connect(self._update_spin_box_max)
+        expand_layout.addWidget(self.expand_spin)
+        self.expand_cb.toggled.connect(self._on_expand_toggled)
+        grid_submit.addWidget(expand_container, 1, 0, 1, 1)
+        self.submit_btn = QPushButton("探索")
+        self.submit_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.submit_btn.setStyleSheet("""
+            QPushButton { background-color: white; font-weight: bold; }
+            QPushButton:hover { background-color: #f0f0f0; }
+            QPushButton:pressed { padding-bottom: 1px; padding-right: 1px; }
+            QPushButton:disabled { background-color: #ccc; color: #888; }
+        """)
+        self.submit_btn.setEnabled(False)
+        self.submit_btn.clicked.connect(self.on_submit_clicked)
+        grid_submit.addWidget(self.submit_btn, 2, 0, 2, 1)
+        grid_submit.setRowStretch(0, 1)
+        grid_submit.setRowStretch(1, 1)
+        grid_submit.setRowStretch(2, 1)
+        grid_submit.setRowStretch(3, 1)
+        row1_grid.setColumnStretch(1, 1)
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setStyleSheet("QScrollArea { border: none; background-color: transparent; }")
+        outer_grid.addWidget(self.scroll_area, 1, 0)
+        outer_grid.setRowStretch(1, 1)
+        self.flow_container = QWidget()
+        self.flow_container.setStyleSheet("background-color: transparent;")
+        self.flow_layout = AnimatedFlowLayout(self.flow_container, margin=0, h_spacing=10, v_spacing=10)
+        self.scroll_area.setWidget(self.flow_container)
+        self.lightbox = LightboxOverlay(self)
+        self.toast_manager = ToastManager(self)
+    
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not hasattr(self, "_startup_toast_shown"):
+            self._startup_toast_shown = True
+            QTimer.singleShot(100, self._run_startup_tasks)
+    
+    def _reset_all_combos(self):
+        for combo in self.combo_box_map.values():
+            combo.blockSignals(True)
+            combo.setCurrentIndex(0)
+            while combo.count() > len(self.base_characters):
+                combo.removeItem(combo.count() - 1)
+            combo.blockSignals(False)
+        self.update_submit_button_state()
+    
+    def update_submit_button_state(self, *args):
+        for combo in self.combo_box_map.values():
+            combo.setStyleSheet("background-color: white;")
+        has_error = False
+        error_cells = set()
+        if self.searcher:
+            for group in CHECK_GROUPS:
+                char_counts = {}
+                for cell in group:
+                    combo = self.combo_box_map.get(cell)
+                    if not combo:
+                        continue
+                    text = combo.currentText()
+                    data = combo.currentData()
+                    if isinstance(data, list) or text == "未選択" or text not in self.searcher.characters:
+                        continue
+                    char_counts.setdefault(text, []).append(cell)
+                for text, cells in char_counts.items():
+                    if len(cells) > 1:
+                        has_error = True
+                        for cell in cells:
+                            error_cells.add(cell)
+            for cell in error_cells:
+                self.combo_box_map[cell].setStyleSheet("background-color: #ffcccc;")
+        if self._is_processing:
+            self.submit_btn.setEnabled(False)
+            return
+        if self.searcher is None:
+            self.submit_btn.setEnabled(False)
+            return
+        combo_0_0 = self.combo_box_map.get((0, 0))
+        if combo_0_0 and combo_0_0.currentText() == "未選択":
+            self.submit_btn.setEnabled(False)
+            return
+        if has_error:
+            self.submit_btn.setEnabled(False)
+            return
+        self.submit_btn.setEnabled(True)
+    
+    def open_file_dialog(self, combo_box):
+        file_path, _ = QFileDialog.getOpenFileName(self, "ファイルを選択", "", "Text Files (*.txt);;All Files (*)",options=QFileDialog.Option.DontUseNativeDialog)
+        if file_path:
+            if not self.searcher:
+                self.toast_manager.show_toast("初期化が完了していません", duration=3000)
+                return
+            try:
+                with open(file_path, 'r', encoding='utf-8') as f:
+                    content = f.read()
+                raw_chars = [c.strip() for c in content.replace('\n', ',').split(',') if c.strip()]
+                valid_chars = [c for c in raw_chars if c in self.searcher.characters and c not in self.searcher.excluded_chars]
+                if valid_chars:
+                    valid_chars_list = list(set(valid_chars))
+                    file_name = os.path.basename(file_path)
+                    index = combo_box.findText(file_name)
+                    if index == -1:
+                        combo_box.addItem(file_name, valid_chars_list)
+                        index = combo_box.count() - 1
+                    else:
+                        combo_box.setItemData(index, valid_chars_list)
+                    combo_box.setCurrentIndex(index)
+                    self.toast_manager.show_toast(f"{len(valid_chars_list)} 人のキャラクターを読み込みました", duration=3000)
+                else:
+                    self.toast_manager.show_toast("ファイル内に有効なキャラクターが見つかりませんでした", duration=3000)
+            except Exception as e:
+                self.toast_manager.show_toast(f"ファイルの読み込み中にエラーが発生しました: {e}", duration=4000)
+    
+    def on_submit_clicked(self):
+        self._is_processing = True
+        self.submit_btn.setText("探索中...")
+        self.update_submit_button_state()
+        self.flow_layout.clear_items()
+        QApplication.processEvents()
+        if hasattr(self, '_search_start_toast') and self._search_start_toast is not None:
+            if self._search_start_toast in self.toast_manager.active_toasts:
+                self.toast_manager.active_toasts.remove(self._search_start_toast)
+            self._search_start_toast.slide_out()
+            self._search_start_toast = None
+        self._search_start_toast = self.toast_manager.show_toast("探索を開始しました...",duration=0,actions=None)
+        root_combo = self.combo_box_map.get((0, 0))
+        if not root_combo:
+            return
+        root_character = root_combo.currentText()
+        partial_nodes = {}
+        domain_nodes = {}
+        for cell, node_id in NODE_MAPPING.items():
+            combo = self.combo_box_map.get(cell)
+            if not combo:
+                continue
+            text = combo.currentText()
+            data = combo.currentData()
+            if isinstance(data, list):
+                domain_nodes[node_id] = data
+            elif self.searcher and text in self.searcher.characters:
+                partial_nodes[node_id] = text
+        allow_duplicates = self.toggle_btn.isChecked()
+        max_parents = self.spin_box.value()
+        max_res = self.expand_spin.value() if self.expand_cb.isChecked() else 10
+        self._search_thread = SearchWorker(self.searcher, root_character, partial_nodes, allow_duplicates, domain_nodes, max_parents, max_res)
+        self._search_thread.finished_search.connect(lambda res, mr=max_res: self._on_search_finished(res, mr))
+        self._search_thread.start()
+    
+    def _on_search_finished(self, results, max_res):
+        if hasattr(self, '_processing_toast') and self._processing_toast:
+            self._processing_toast.slide_out()
+            self._processing_toast = None
+        self._generate_results_new(results, max_display=max_res)
+        if hasattr(self, '_search_start_toast') and self._search_start_toast is not None:
+            start_toast = self._search_start_toast
+            start_toast.label.setText("探索を終了しました")
+            start_toast.duration = 3000
+            start_toast.start_auto_close()
+            self._search_start_toast = None
+        self._is_processing = False
+        self.submit_btn.setText("探索")
+        self.update_submit_button_state()
+    
+    def _generate_results_new(self, results: List[Dict], max_display: int = 10):
+        if not results:
+            self.toast_manager.show_toast("有効な結果が見つかりませんでした", duration=3000)
+        else:
+            for i, tree in enumerate(results[:max_display]):
+                assignment = tree['assignment']
+                score = tree['score']
+                result_data = {(0, 0): assignment[0],(0, 1): assignment[1],(2, 1): assignment[2],(0, 2): assignment[3],(1, 2): assignment[4],(2, 2): assignment[5],(3, 2): assignment[6]}
+                if score <= 50:
+                    symbol = '<b><font color="#FF0000">▲</font></b>'
+                elif score <= 150:
+                    symbol = '<b><font color="#FF6A00">◉</font></b>'
+                else:
+                    symbol = '<b><font color="#00FF21">◎</font></b>'
+                box = ClickableBox(f"{symbol} : {score}", result_data, self.flow_container)
+                box.clicked.connect(self.open_lightbox)
+                self.flow_layout.addWidget(box)
+    
+    def create_default_exclusion_file(self):
+        if self.searcher:
+            self.searcher.create_default_exclusion_file()
+            self.toast_manager.show_toast("デフォルト除外ファイルを作成しました", duration=3000)
+        else:
+            self.toast_manager.show_toast("初期化が完了していません", duration=3000)
+    
+    def open_lightbox(self, title, result_data):
+        self.lightbox.show_popup(title, result_data)
+    
+    def resizeEvent(self, event):
+        self.lightbox.resize(self.size())
+        self.toast_manager.handle_resize()
+        super().resizeEvent(event)
+    
+    def _run_startup_tasks(self):
+        self.toast_manager.show_toast("起動処理を開始します...", duration=2000)
+        QApplication.processEvents()
+        local_file = get_data_dir() / os.path.basename(FILE_PATH)
+        sha_file = local_file.with_suffix(local_file.suffix + ".sha")
+        is_updated = False
+        if not local_file.exists():
+            self.toast_manager.show_toast(f"ローカルにファイルが存在しません \n GitHubから取得します", duration=3000)
+            QApplication.processEvents()
+            is_updated = update_file(local_file, sha_file, force=True)
+        else:
+            is_updated = update_file(local_file, sha_file)
+        try:
+            self.searcher = CompatibilitySearcher(str(local_file))
+        except (FileNotFoundError, ValueError, RuntimeError) as e:
+            self.toast_manager.show_toast(f"エラー: {e}", duration=5000)
+            return
+        except Exception as e:
+            self.toast_manager.show_toast(f"エラー: {e}", duration=5000)
+            return
+        cache_file = _get_cache_file()
+        settings = load_settings()
+        if is_updated or not cache_file.exists():
+            self.toast_manager.show_toast("キャッシュを構築しています...", duration=2000)
+            QApplication.processEvents()
+            self.searcher.build_and_save_matrix(str(cache_file))
+            self.searcher.load_matrix(str(cache_file))
+        elif cache_file.exists():
+            try:
+                self.searcher.load_matrix(str(cache_file))
+            except Exception as e:
+                self.toast_manager.show_toast(f"キャッシュの読み込み中にエラーが発生しました: {e}", duration=5000)
+                return
+        self._finish_startup(settings)
+    
+    def _on_expand_toggled(self, checked):
+        self.expand_spin.setEnabled(checked)
+        if checked and not self._expand_warned:
+            self.toast_manager.show_toast("探索拡張を有効にすると、処理に時間がかかる場合があります", duration=5000)
+            self._expand_warned = True
+        self._update_spin_box_max()
+    
+    def _update_spin_box_max(self, *args):
+        if self.expand_cb.isChecked():
+            self.spin_box.setMaximum(self.expand_spin.value())
+        else:
+            self.spin_box.setMaximum(10)
+    
+    def _update_combo_boxes(self):
+        if self.searcher:
+            self.base_characters = ["未選択"] + self.searcher._get_available_characters()
+            for (row, col), combo in self.combo_box_map.items():
+                current_text = combo.currentText()
+                combo.blockSignals(True)
+                combo.clear()
+                combo.addItems(self.base_characters)
+                if current_text in self.base_characters:
+                    combo.setCurrentText(current_text)
+                combo.blockSignals(False)
+            self.update_submit_button_state()
+    
+    def _finish_startup(self, settings):
+        self._update_combo_boxes()
+        last_exclude_path = settings.get("last_exclude_path")
+        if last_exclude_path and P(last_exclude_path).exists():
+            def handle_action(action):
+                if action == "はい":
+                    if self.searcher and self.searcher._load_excluded_characters(last_exclude_path):
+                        save_settings({"last_exclude_path": self.searcher.last_exclude_file_path})
+                        self.toast_manager.show_toast("除外ファイルを読み込みました", duration=3000)
+                        self._update_combo_boxes()
+                else:
+                    self._prompt_exclude_file()
+            self.toast_manager.show_toast(f"前回使用した除外ファイルを読み込みますか？\n[{last_exclude_path}]",duration=0,actions=["はい", "いいえ"],callback=handle_action)
+        else:
+            self._prompt_exclude_file()
+    
+    def _prompt_exclude_file(self):
+        def handle_action(action):
+            if action == "ファイルを選択":
+                file_path, _ = QFileDialog.getOpenFileName(self, "除外ファイルを選択", "", "Text Files (*.txt);;All Files (*)",options=QFileDialog.Option.DontUseNativeDialog)
+                if file_path:
+                    if self.searcher and self.searcher._load_excluded_characters(file_path):
+                        save_settings({"last_exclude_path": self.searcher.last_exclude_file_path})
+                        self.toast_manager.show_toast("除外ファイルを読み込みました", duration=3000)
+                        self._update_combo_boxes()
+                    else:
+                        self.toast_manager.show_toast("除外ファイルの読み込みに失敗しました", duration=3000)
+        self.toast_manager.show_toast("除外キャラクターファイル(TXT)を指定しますか？ (任意)",duration=0,actions=["ファイルを選択", "スキップ"],callback=handle_action)
+
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    window = MainWindow()
+    window.show()
+    sys.exit(app.exec())
