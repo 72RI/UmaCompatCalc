@@ -1,4 +1,4 @@
-import json, time, sys, os
+import json, time, sys, os, traceback
 from typing import List, Dict, Set, Optional, Tuple
 from re import search, DOTALL
 from math import comb as nCr
@@ -8,7 +8,7 @@ from heapq import heappush, heapreplace
 from bitarray import bitarray
 from bitarray.util import int2ba, ba2int
 from compression.zstd import compress, decompress
-from PySide6.QtCore import Qt, QRect, QSize, QPoint, QPropertyAnimation, Signal, QTimer, QEasingCurve, QThread, QAbstractAnimation
+from PySide6.QtCore import Qt, QRect, QSize, QPoint, QPropertyAnimation, Signal, QTimer, QEasingCurve, QThread, QAbstractAnimation, QObject
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QGridLayout, QScrollArea,QPushButton, QSizePolicy, QLayout, QLabel, QVBoxLayout,QGraphicsOpacityEffect, QFrame, QComboBox, QHBoxLayout, QFileDialog, QStyle,QSpinBox, QCheckBox
 
@@ -809,6 +809,32 @@ class SearchWorker(QThread):
         except Exception as e:
             self.error_occurred.emit(str(e))
 
+class EmittingStream(QObject):
+    textWritten = Signal(str)
+
+    def __init__(self, original_stream, parent=None):
+        super().__init__(parent)
+        self.original_stream = original_stream
+
+    def write(self, text):
+        if self.original_stream:
+            try:
+                self.original_stream.write(text)
+                self.original_stream.flush()
+            except Exception:
+                pass
+            
+        text_stripped = text.strip()
+        if text_stripped:
+            self.textWritten.emit(text_stripped)
+
+    def flush(self):
+        if self.original_stream:
+            try:
+                self.original_stream.flush()
+            except Exception:
+                pass
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -991,12 +1017,45 @@ class MainWindow(QMainWindow):
         self.scroll_area.setWidget(self.flow_container)
         self.lightbox = LightboxOverlay(self)
         self.toast_manager = ToastManager(self)
+        
+        self._original_stdout = sys.stdout
+        self._original_stderr = sys.stderr
+        
+        self.stdout_stream = EmittingStream(sys.stdout)
+        self.stdout_stream.textWritten.connect(self._on_stdout_written)
+        sys.stdout = self.stdout_stream
+        
+        self.stderr_stream = EmittingStream(sys.stderr)
+        self.stderr_stream.textWritten.connect(self._on_stderr_written)
+        sys.stderr = self.stderr_stream
+        sys.excepthook = self.handle_exception
     
     def showEvent(self, event):
         super().showEvent(event)
         if not hasattr(self, "_startup_toast_shown"):
             self._startup_toast_shown = True
             QTimer.singleShot(100, self._run_startup_tasks)
+    
+    def _on_stdout_written(self, text):
+        self.toast_manager.show_toast(text, duration=3000)
+
+    def _on_stderr_written(self, text):
+        self.toast_manager.show_toast(f"エラー: {text}", duration=5000)
+        
+    def handle_exception(self, exc_type, exc_value, exc_traceback):
+        if issubclass(exc_type, KeyboardInterrupt):
+            sys.__excepthook__(exc_type, exc_value, exc_traceback)
+            return
+        error_msg = f"{exc_type.__name__}: {exc_value}"
+        self._on_stderr_written(error_msg)
+        if self._original_stderr:
+            traceback.print_exception(exc_type, exc_value, exc_traceback, file=self._original_stderr)
+            
+    def closeEvent(self, event):
+        sys.stdout = getattr(self, '_original_stdout', sys.stdout)
+        sys.stderr = getattr(self, '_original_stderr', sys.stderr)
+        sys.excepthook = sys.__excepthook__
+        super().closeEvent(event)
     
     def _reset_all_combos(self):
         for combo in self.combo_box_map.values():
@@ -1144,7 +1203,6 @@ class MainWindow(QMainWindow):
     def create_default_exclusion_file(self):
         if self.searcher:
             self.searcher.create_default_exclusion_file()
-            self.toast_manager.show_toast("デフォルト除外ファイルを作成しました", duration=3000)
         else:
             self.toast_manager.show_toast("初期化が完了していません", duration=3000)
     
@@ -1225,7 +1283,6 @@ class MainWindow(QMainWindow):
                 if action == "はい":
                     if self.searcher and self.searcher._load_excluded_characters(last_exclude_path):
                         save_settings({"last_exclude_path": self.searcher.last_exclude_file_path})
-                        self.toast_manager.show_toast("除外ファイルを読み込みました", duration=3000)
                         self._update_combo_boxes()
                 else:
                     self._prompt_exclude_file()
@@ -1240,7 +1297,6 @@ class MainWindow(QMainWindow):
                 if file_path:
                     if self.searcher and self.searcher._load_excluded_characters(file_path):
                         save_settings({"last_exclude_path": self.searcher.last_exclude_file_path})
-                        self.toast_manager.show_toast("除外ファイルを読み込みました", duration=3000)
                         self._update_combo_boxes()
                     else:
                         self.toast_manager.show_toast("除外ファイルの読み込みに失敗しました", duration=3000)
