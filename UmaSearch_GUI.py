@@ -1,10 +1,6 @@
-# py3.14 + nuitkaでonefile実行可能確認済
-# Verified to run as a single executable file using Python 3.14 and Nuitka
-
-import json, time, sys
+import json, time, sys, os, traceback
 from typing import List, Dict, Set, Optional, Tuple
 from re import search, DOTALL
-from os import path, environ
 from math import comb as nCr
 from pathlib import Path as P
 from requests import get
@@ -12,7 +8,7 @@ from heapq import heappush, heapreplace
 from bitarray import bitarray
 from bitarray.util import int2ba, ba2int
 from compression.zstd import compress, decompress
-from PySide6.QtCore import Qt, QRect, QSize, QPoint, QPropertyAnimation, Signal, QTimer, QEasingCurve, QThread
+from PySide6.QtCore import Qt, QRect, QSize, QPoint, QPropertyAnimation, Signal, QTimer, QEasingCurve, QThread, QAbstractAnimation, QObject
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QGridLayout, QScrollArea,QPushButton, QSizePolicy, QLayout, QLabel, QVBoxLayout,QGraphicsOpacityEffect, QFrame, QComboBox, QHBoxLayout, QFileDialog, QStyle,QSpinBox, QCheckBox
 
@@ -40,8 +36,103 @@ NODE_MAPPING = {(0, 1): 2, (0, 2): 4,
                 (2, 1): 3, (2, 2): 6,
                            (3, 2): 7}
 
+THEME_PALETTE = {
+    "light": {
+        "bg_main": "#FFE97F",
+        "bg_base": "#f5f5f5",
+        "text_main": "#000000",
+        "bg_box": "#ffffff",
+        "border_box": "#cccccc",
+        "bg_box_hover": "#f0f0f0",
+        "border_box_hover": "#999999",
+        "bg_input": "#ffffff",
+        "bg_input_hover": "#f0f0f0",
+        "bg_input_disabled": "#e0e0e0",
+        "text_input_disabled": "#888888",
+        "bg_error": "#ffcccc",
+        "bg_grid_cell": "#fafafa",
+        "border_grid_cell": "#dddddd",
+        "bg_toast": "#333333",
+        "text_toast": "#ffffff",
+        "border_toast": "#555555",
+        "bg_toast_btn": "#555555",
+        "border_toast_btn": "#777777",
+        "bg_toast_btn_hover": "#666666",
+        "bg_toggle_checked": "#b2ebf2",
+        "border_toggle_checked": "#0097a7",
+        "bg_toggle_checked_hover": "#a3dce3",
+        "bg_popup_btn": "#eeeeee",
+    },
+    "dark": {
+        "bg_main": "#2b2b2b",
+        "bg_base": "#121212",
+        "text_main": "#e0e0e0",
+        "bg_box": "#1e1e1e",
+        "border_box": "#444444",
+        "bg_box_hover": "#2a2a2a",
+        "border_box_hover": "#666666",
+        "bg_input": "#2c2c2c",
+        "bg_input_hover": "#3c3c3c",
+        "bg_input_disabled": "#222222",
+        "text_input_disabled": "#777777",
+        "bg_error": "#660000",
+        "bg_grid_cell": "#252525",
+        "border_grid_cell": "#444444",
+        "bg_toast": "#e0e0e0",
+        "text_toast": "#111111",
+        "border_toast": "#aaaaaa",
+        "bg_toast_btn": "#cccccc",
+        "border_toast_btn": "#999999",
+        "bg_toast_btn_hover": "#bbbbbb",
+        "bg_toggle_checked": "#005662",
+        "border_toggle_checked": "#00838f",
+        "bg_toggle_checked_hover": "#006064",
+        "bg_popup_btn": "#333333",
+    }
+}
+
+def get_global_stylesheet(is_dark: bool) -> str:
+    p = THEME_PALETTE["dark" if is_dark else "light"]
+    return f"""
+        QWidget {{ color: {p["text_main"]}; font-family: sans-serif; }}
+        QMainWindow {{ background-color: {p["bg_base"]}; }}
+        #CentralWidget {{ background-color: {p["bg_main"]}; }}
+        #ClickableBox {{ background-color: {p["bg_box"]}; border: 1px solid {p["border_box"]}; border-radius: 8px; }}
+        #ClickableBox:hover {{ background-color: {p["bg_box_hover"]}; border: 1px solid {p["border_box_hover"]}; }}
+        ResultGridWidget[is_thumbnail="true"] QLabel[is_grid_cell="true"] {{
+            font-size: 10px; font-weight: bold; border: 1px solid {p["border_grid_cell"]};
+            background-color: {p["bg_grid_cell"]}; border-radius: 3px;
+        }}
+        ResultGridWidget[is_thumbnail="false"] QLabel[is_grid_cell="true"] {{
+            font-size: 16px; font-weight: bold; border: 1px solid {p["border_grid_cell"]};
+            background-color: {p["bg_grid_cell"]}; border-radius: 3px;
+        }}
+        QLabel[is_grid_cell_empty="true"] {{ background: transparent; border: none; }}
+        #LightboxPopup {{ background-color: {p["bg_box"]}; border-radius: 12px; border: 1px solid {p["border_box"]}; }}
+        #PopupTitle {{ font-size: 24px; font-weight: bold; border: none; }}
+        #PopupCloseBtn {{ background-color: {p["bg_popup_btn"]}; border-radius: 5px; font-weight: bold; padding: 4px; }}
+        QComboBox, QSpinBox, QPushButton {{ background-color: {p["bg_input"]}; border: 1px solid {p["border_box"]}; border-radius: 4px; padding: 4px; }}
+        QComboBox:hover, QSpinBox:hover, QPushButton:hover {{ background-color: {p["bg_input_hover"]}; }}
+        QPushButton:pressed {{ padding-top: 5px; padding-left: 5px; padding-bottom: 3px; padding-right: 3px; }}
+        QPushButton:disabled, QComboBox:disabled, QSpinBox:disabled {{ background-color: {p["bg_input_disabled"]}; color: {p["text_input_disabled"]}; }}
+        QComboBox[error="true"] {{ background-color: {p["bg_error"]}; }}
+        QPushButton#ToggleBtn:checked {{ background-color: {p["bg_toggle_checked"]}; border: 1px solid {p["border_toggle_checked"]}; font-weight: bold; }}
+        QPushButton#ToggleBtn:checked:hover {{ background-color: {p["bg_toggle_checked_hover"]}; }}
+        QScrollArea, #FlowContainer {{ background-color: transparent; border: none; }}
+        #ToastNotification {{ background-color: {p["bg_toast"]}; border-radius: 8px; border: 1px solid {p["border_toast"]}; }}
+        #ToastNotification QLabel {{ color: {p["text_toast"]}; font-weight: bold; border: none; background: transparent; }}
+        #ToastNotification QPushButton {{
+            background-color: {p["bg_toast_btn"]}; color: {p["text_toast"]};
+            border: 1px solid {p["border_toast_btn"]}; border-radius: 4px; padding: 4px 12px; font-weight: bold;
+        }}
+        #ToastNotification QPushButton:hover {{ background-color: {p["bg_toast_btn_hover"]}; }}
+        QLabel#BoxTitle {{ font-weight: bold; font-size: 12px; border: none; background: transparent; }}
+        QComboBox QAbstractItemView {{ background-color: {p["bg_input"]}; color: {p["text_main"]}; selection-background-color: {p["bg_box_hover"]}; border: 1px solid {p["border_box"]}; }}
+        QComboBox::drop-down {{ border-left: 1px solid {p["border_box"]}; width: 20px; }}
+    """
+
 def get_data_dir():
-    return P(environ.get("LOCALAPPDATA", P.home())) / APP_NAME
+    return P(os.environ.get("LOCALAPPDATA", P.home())) / APP_NAME
 
 def _get_settings_file():
     return get_data_dir() / "settings.json"
@@ -310,6 +401,8 @@ class CompatibilitySearcher:
             return total, [(min(fixed_g1, fixed_g2), max(fixed_g1, fixed_g2), total)]
         elif fixed_g1 or fixed_g2:
             fixed_g = fixed_g1 if fixed_g1 else fixed_g2
+            if fixed_g is None:
+                return 0, []
             domain_g = domain_g2 if fixed_g1 else domain_g1
             possible_g = [g for g in domain_g if g not in (v1, vp)]
             s1 = self._common_elements_score([v1, vp, fixed_g])
@@ -350,7 +443,7 @@ class CompatibilitySearcher:
         max_score = sorted_candidates[0][2] if sorted_candidates else 0
         return max_score, sorted_candidates
     
-    def solve_tree_puzzle(self, fixed_nodes: Dict[int, str], allow_duplicates: bool, max_results: int = 10, time_limit: int = 120, max_per_parent: Optional[int] = None, domain_nodes: Dict[int, List[str]] = None) -> List[Dict]:
+    def solve_tree_puzzle(self, fixed_nodes: Dict[int, str], allow_duplicates: bool, max_results: int = 10, time_limit: int = 120, max_per_parent: Optional[int] = None, domain_nodes: Optional[Dict[int, List[str]]] = None) -> List[Dict]:
         if domain_nodes is None:
             domain_nodes = {}
         start_time = time.time()
@@ -433,7 +526,7 @@ class CompatibilitySearcher:
         final_list = sorted(results, key=lambda x: x[0], reverse=True)
         return [{"score": r[0], "assignment": r[1]} for r in final_list]
     
-    def search_puzzle_path(self, root_character: str, partial_nodes: Dict[int, str], allow_duplicates: bool, domain_nodes: Dict[int, List[str]] = None, **kwargs) -> List[Dict]:
+    def search_puzzle_path(self, root_character: str, partial_nodes: Dict[int, str], allow_duplicates: bool, domain_nodes: Optional[Dict[int, List[str]]] = None, **kwargs) -> List[Dict]:
         fixed = {1: root_character}
         fixed.update(partial_nodes)
         return self.solve_tree_puzzle(fixed, allow_duplicates, domain_nodes=domain_nodes, **kwargs)
@@ -470,12 +563,14 @@ class AnimatedFlowLayout(QLayout):
     def clear_items(self):
         while self.count():
             item = self.takeAt(0)
+            if item is None:
+                continue
             widget = item.widget()
             if widget:
                 widget.deleteLater()
     
     def expandingDirections(self):
-        return Qt.Orientations(0)
+        return Qt.Orientation(0)
     
     def hasHeightForWidth(self):
         return True
@@ -516,7 +611,7 @@ class AnimatedFlowLayout(QLayout):
                     if not hasattr(widget, "_pos_anim"):
                         widget._pos_anim = QPropertyAnimation(widget, b"geometry")
                         widget._pos_anim.setDuration(300)
-                        widget._pos_anim.setEasingCurve(QEasingCurve.OutCubic)
+                        widget._pos_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
                     if widget._pos_anim.endValue() != target_rect:
                         widget._pos_anim.stop()
                         widget._pos_anim.setStartValue(widget.geometry())
@@ -532,18 +627,17 @@ class ResultGridWidget(QWidget):
         grid = QGridLayout(self)
         grid.setContentsMargins(5, 5, 5, 5) if not is_thumbnail else grid.setContentsMargins(2, 2, 2, 2)
         grid.setSpacing(5) if not is_thumbnail else grid.setSpacing(2)
-        font_size = "10px" if is_thumbnail else "16px"
-        label_style = f"font-size: {font_size}; font-weight: bold; border: 1px solid #ddd; background: #fafafa; border-radius: 3px;"
+        self.setProperty("is_thumbnail", is_thumbnail)
         for row in range(4):
             for col in range(3):
                 if (row, col) in TARGET_CELLS:
                     val = data_dict.get((row, col), "")
                     label = QLabel(val)
-                    label.setAlignment(Qt.AlignCenter)
+                    label.setAlignment(Qt.AlignmentFlag.AlignCenter)
                     if val:
-                        label.setStyleSheet(label_style)
+                        label.setProperty("is_grid_cell", True)
                     else:
-                        label.setStyleSheet("background: transparent; border: none;")
+                        label.setProperty("is_grid_cell_empty", True)
                     grid.addWidget(label, row, col)
                 else:
                     spacer = QWidget()
@@ -553,7 +647,7 @@ class ClickableBox(QWidget):
     clicked = Signal(str, object) 
     def __init__(self, title, result_data, parent=None):
         super().__init__(parent)
-        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setObjectName("ClickableBox")
         self.title = title
         self.result_data = result_data
@@ -561,21 +655,15 @@ class ClickableBox(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(5, 5, 5, 5)
         self.title_label = QLabel(title)
-        self.title_label.setAlignment(Qt.AlignCenter)
-        self.title_label.setStyleSheet("""
-            font-weight: bold; font-size: 12px; border:none; background:transparent;
-        """)
+        self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.title_label.setObjectName("BoxTitle")
         layout.addWidget(self.title_label)
         self.grid_widget = ResultGridWidget(result_data, is_thumbnail=True)
         layout.addWidget(self.grid_widget)
-        self.setStyleSheet("""
-            #ClickableBox { background-color: white; border: 1px solid #ccc; border-radius: 8px; }
-            #ClickableBox:hover { background-color: #f0f0f0; border: 1px solid #999; }
-        """)
-        self.setCursor(Qt.PointingHandCursor)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
     
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit(self.title, self.result_data)
         super().mousePressEvent(event)
 
@@ -589,29 +677,22 @@ class LightboxOverlay(QWidget):
         self.anim.setDuration(250)
         self.anim.finished.connect(self._on_anim_finished)
         layout = QVBoxLayout(self)
-        layout.setAlignment(Qt.AlignCenter)
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.popup_box = QFrame()
         self.popup_box.setFixedSize(500, 400)
-        self.popup_box.setStyleSheet("""
-            QFrame { background-color: white; border-radius: 12px; border: 1px solid #ccc; }
-        """)
+        self.popup_box.setObjectName("LightboxPopup")
         self.popup_layout = QVBoxLayout(self.popup_box)
         self.title_label = QLabel("タイトル")
-        self.title_label.setAlignment(Qt.AlignCenter)
-        self.title_label.setStyleSheet("""
-            font-size: 24px; font-weight: bold; border: none;
-        """)
+        self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.title_label.setObjectName("PopupTitle")
         self.popup_layout.addWidget(self.title_label)
         self.grid_container = QVBoxLayout()
         self.popup_layout.addLayout(self.grid_container)
         self.close_btn = QPushButton("閉じる")
         self.close_btn.setFixedSize(100, 40)
-        self.close_btn.setStyleSheet("""
-            QPushButton { background-color: #eee; border-radius: 5px; font-weight: bold; }
-            QPushButton:pressed { padding-bottom: 1px; padding-right: 1px; }
-        """)
+        self.close_btn.setObjectName("PopupCloseBtn")
         self.close_btn.clicked.connect(self.hide_popup)
-        self.popup_layout.addWidget(self.close_btn, alignment=Qt.AlignHCenter)
+        self.popup_layout.addWidget(self.close_btn, alignment=Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(self.popup_box)
         self._is_closing = False
     
@@ -628,12 +709,13 @@ class LightboxOverlay(QWidget):
         self.title_label.setText(f"{title} の詳細")
         while self.grid_container.count():
             item = self.grid_container.takeAt(0)
-            widget = item.widget()
-            if widget:
-                widget.deleteLater()
+            widget = item.widget() if item else None
+            if widget:widget.deleteLater()
         large_grid = ResultGridWidget(result_data, is_thumbnail=False)
         self.grid_container.addWidget(large_grid)
-        self.resize(self.parent().size())
+        parent_widget = self.parentWidget()
+        if parent_widget is not None:
+            self.resize(parent_widget.size())
         self.show()
         self.raise_()
         self._is_closing = False
@@ -661,18 +743,11 @@ class ToastNotification(QWidget):
         self.duration = duration
         self.current_target_pos = QPoint()
         self.anim = None
-        self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setStyleSheet("""
-            ToastNotification { background-color: #333333; border-radius: 8px; border: 1px solid #555; }
-            QPushButton { background-color: #555555; color: white; border: 1px solid #777777; border-radius: 4px; padding: 4px 12px; font-weight: bold; }
-            QPushButton:hover { background-color: #666666; }
-        """)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setObjectName("ToastNotification")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(15, 10, 15, 10)
         self.label = QLabel(message)
-        self.label.setStyleSheet("""
-            color: white; font-weight: bold; border: none; background: transparent;
-        """)
         layout.addWidget(self.label)
         if actions:
             btn_layout = QHBoxLayout()
@@ -680,7 +755,7 @@ class ToastNotification(QWidget):
             btn_layout.addStretch()
             for action_text in actions:
                 btn = QPushButton(action_text)
-                btn.setCursor(Qt.PointingHandCursor)
+                btn.setCursor(Qt.CursorShape.PointingHandCursor)
                 btn.clicked.connect(lambda checked=False, text=action_text: self._on_action_clicked(text))
                 btn_layout.addWidget(btn)
             layout.addLayout(btn_layout)
@@ -707,7 +782,7 @@ class ToastNotification(QWidget):
         self.anim.setDuration(300)
         self.anim.setStartValue(start_pos)
         self.anim.setEndValue(target_pos)
-        self.anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.anim.start()
         if self.duration and self.duration > 0:
             self.timer = QTimer(self)
@@ -717,27 +792,27 @@ class ToastNotification(QWidget):
     
     def move_to(self, new_target_pos):
         self.current_target_pos = new_target_pos
-        if self.anim and self.anim.state() == QPropertyAnimation.Running:
+        if self.anim and self.anim.state() == QAbstractAnimation.State.Running:
             self.anim.stop()
         self.anim = QPropertyAnimation(self, b"pos")
         self.anim.setDuration(300)
         self.anim.setStartValue(self.pos())
         self.anim.setEndValue(new_target_pos)
-        self.anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.anim.start()
     
     def slide_out(self):
-        if not self.parent():
-            return
+        parent_widget = self.parentWidget()
+        if not parent_widget: return
         self.closing.emit(self)
-        target_pos = QPoint(self.parent().width() + 10, self.current_target_pos.y())
-        if self.anim and self.anim.state() == QPropertyAnimation.Running:
+        target_pos = QPoint(parent_widget.width() + 10, self.current_target_pos.y())
+        if self.anim and self.anim.state() == QAbstractAnimation.State.Running:
             self.anim.stop()
         self.anim = QPropertyAnimation(self, b"pos")
         self.anim.setDuration(300)
         self.anim.setStartValue(self.pos())
         self.anim.setEndValue(target_pos)
-        self.anim.setEasingCurve(QEasingCurve.InCubic)
+        self.anim.setEasingCurve(QEasingCurve.Type.InCubic)
         self.anim.finished.connect(self._on_closed)
         self.anim.start()
     
@@ -790,6 +865,7 @@ class ToastManager:
 
 class SearchWorker(QThread):
     finished_search = Signal(list)
+    error_occurred = Signal(str)
     def __init__(self, searcher, root_character, partial_nodes, allow_duplicates, domain_nodes, max_per_parent, max_results):
         super().__init__()
         self.searcher = searcher
@@ -801,23 +877,51 @@ class SearchWorker(QThread):
         self.max_results = max_results
     
     def run(self):
-        results = self.searcher.search_puzzle_path(self.root_character, self.partial_nodes, self.allow_duplicates, domain_nodes=self.domain_nodes, max_per_parent=self.max_per_parent, max_results=self.max_results)
-        self.finished_search.emit(results)
+        try:
+            results = self.searcher.search_puzzle_path(self.root_character, self.partial_nodes, self.allow_duplicates, domain_nodes=self.domain_nodes, max_per_parent=self.max_per_parent, max_results=self.max_results)
+            self.finished_search.emit(results)
+        except Exception as e:
+            self.error_occurred.emit(str(e))
+
+class EmittingStream(QObject):
+    textWritten = Signal(str)
+
+    def __init__(self, original_stream, parent=None):
+        super().__init__(parent)
+        self.original_stream = original_stream
+
+    def write(self, text):
+        if self.original_stream:
+            try:
+                self.original_stream.write(text)
+                self.original_stream.flush()
+            except Exception:
+                pass
+            
+        text_stripped = text.strip()
+        if text_stripped:
+            self.textWritten.emit(text_stripped)
+
+    def flush(self):
+        if self.original_stream:
+            try:
+                self.original_stream.flush()
+            except Exception:
+                pass
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setMinimumSize(800, 600)
         self.setWindowTitle("UmaSearch GUI版")
+        self.apply_theme()
+        QApplication.styleHints().colorSchemeChanged.connect(self.apply_theme)
         self._search_start_toast = None
         self._is_processing = False
         self.searcher = None
         self._expand_warned = False
         central_widget = QWidget()
         central_widget.setObjectName("CentralWidget")
-        central_widget.setStyleSheet("""
-            #CentralWidget { background-color: #FFE97F; }
-        """)
         self.setCentralWidget(central_widget)
         outer_grid = QGridLayout(central_widget)
         outer_grid.setContentsMargins(10, 10, 10, 10)
@@ -848,13 +952,12 @@ class MainWindow(QMainWindow):
                 cell_layout.setSpacing(2)
                 label_text = ["子:", "親:", "祖:"][col]
                 label = QLabel(label_text)
-                label.setAlignment(Qt.AlignCenter)
-                label.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
+                label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
                 cell_layout.addWidget(label)
                 combo = QComboBox()
                 combo.addItems(self.base_characters)
                 combo.setEditable(False)
-                combo.setStyleSheet("background-color: white;")
                 self.combo_box_map[(row, col)] = combo 
                 combo.currentIndexChanged.connect(self.update_submit_button_state)
                 cell_layout.addWidget(combo)
@@ -863,9 +966,6 @@ class MainWindow(QMainWindow):
                     ref_btn.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon))
                     ref_btn.setFixedSize(24, 24)
                     ref_btn.clicked.connect(lambda chk=False, c=combo: self.open_file_dialog(c))
-                    ref_btn.setStyleSheet("""
-                        QPushButton:pressed { padding-bottom: 1px; padding-right: 1px; }
-                    """)
                     cell_layout.addWidget(ref_btn)
                 grid_4x3.addWidget(cell_widget, row, col)
         toggle_container = QWidget()
@@ -874,11 +974,12 @@ class MainWindow(QMainWindow):
         toggle_layout.setSpacing(2)
         toggle_layout.addStretch()
         toggle_label = QLabel("親祖の重複を許可:")
-        toggle_label.setAlignment(Qt.AlignCenter)
-        toggle_label.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
+        toggle_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        toggle_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         toggle_layout.addWidget(toggle_label)
         self.toggle_btn = QPushButton()
         self.toggle_btn.setCheckable(True)
+        self.toggle_btn.setObjectName("ToggleBtn")
         toggle_off = "いいえ"
         toggle_on = "はい"
         self.toggle_btn.setText(toggle_off)
@@ -886,14 +987,7 @@ class MainWindow(QMainWindow):
         def update_toggle(checked: bool):
             self.toggle_btn.setText(toggle_on if checked else toggle_off)
         self.toggle_btn.toggled.connect(update_toggle)
-        self.toggle_btn.setStyleSheet("""
-            QPushButton { background-color: white; border: 1px solid #ccc; border-radius: 4px; padding: 4px; }
-            QPushButton:hover { background-color: #f0f0f0; }
-            QPushButton:pressed { padding-bottom: 1px; padding-right: 1px; }
-            QPushButton:checked { background-color: #b2ebf2; border: 1px solid #0097a7; font-weight: bold; }
-            QPushButton:checked:hover { background-color: #a3dce3; }
-        """)
-        self.toggle_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.toggle_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         toggle_layout.addWidget(self.toggle_btn)
         grid_4x3.addWidget(toggle_container, 1, 0)
         spin_container = QWidget()
@@ -902,24 +996,18 @@ class MainWindow(QMainWindow):
         spin_layout.setSpacing(2)
         spin_layout.addStretch()
         spin_label = QLabel("同一の親ペア数:")
-        spin_label.setAlignment(Qt.AlignCenter)
-        spin_label.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
+        spin_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        spin_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         spin_layout.addWidget(spin_label)
         self.spin_box = QSpinBox()
         self.spin_box.setRange(1, 10)
         self.spin_box.setSingleStep(1)
         self.spin_box.lineEdit().setReadOnly(True)
-        self.spin_box.setStyleSheet("background-color: white;")
-        self.spin_box.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.spin_box.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         spin_layout.addWidget(self.spin_box)
         grid_4x3.addWidget(spin_container, 2, 0)
         reset_btn = QPushButton("すべて未選択に戻す")
-        reset_btn.setStyleSheet("""
-            QPushButton { background-color: white; border: 1px solid #ccc; border-radius: 4px; padding: 4px; }
-            QPushButton:hover { background-color: #f0f0f0; }
-            QPushButton:pressed { padding-bottom: 1px; padding-right: 1px; }
-        """)
-        reset_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        reset_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         reset_btn.clicked.connect(self._reset_all_combos)
         grid_4x3.addWidget(reset_btn, 3, 0)
         col2_spacer = QWidget()
@@ -931,12 +1019,7 @@ class MainWindow(QMainWindow):
         grid_submit.setContentsMargins(0, 0, 0, 0)
         grid_submit.setSpacing(5)
         self.create_excl_btn = QPushButton("除外ファイルの\n新規作成")
-        self.create_excl_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.create_excl_btn.setStyleSheet("""
-            QPushButton { background-color: white; border: 1px solid #ccc; border-radius: 4px; }
-            QPushButton:hover { background-color: #f0f0f0; }
-            QPushButton:pressed { padding-bottom: 1px; padding-right: 1px; }
-        """)
+        self.create_excl_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.create_excl_btn.clicked.connect(self.create_default_exclusion_file)
         grid_submit.addWidget(self.create_excl_btn, 0, 0, 1, 1)
         expand_container = QWidget()
@@ -945,7 +1028,7 @@ class MainWindow(QMainWindow):
         expand_layout.setSpacing(2)
         expand_layout.addStretch()
         expand_label = QLabel("探索拡張:")
-        expand_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        expand_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         expand_layout.addWidget(expand_label)
         self.expand_cb = QCheckBox()
         expand_layout.addWidget(self.expand_cb)
@@ -954,19 +1037,12 @@ class MainWindow(QMainWindow):
         self.expand_spin.setSingleStep(1)
         self.expand_spin.lineEdit().setReadOnly(True)
         self.expand_spin.setEnabled(False)
-        self.expand_spin.setStyleSheet("background-color: white;")
         self.expand_spin.valueChanged.connect(self._update_spin_box_max)
         expand_layout.addWidget(self.expand_spin)
         self.expand_cb.toggled.connect(self._on_expand_toggled)
         grid_submit.addWidget(expand_container, 1, 0, 1, 1)
         self.submit_btn = QPushButton("探索")
-        self.submit_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.submit_btn.setStyleSheet("""
-            QPushButton { background-color: white; font-weight: bold; }
-            QPushButton:hover { background-color: #f0f0f0; }
-            QPushButton:pressed { padding-bottom: 1px; padding-right: 1px; }
-            QPushButton:disabled { background-color: #ccc; color: #888; }
-        """)
+        self.submit_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.submit_btn.setEnabled(False)
         self.submit_btn.clicked.connect(self.on_submit_clicked)
         grid_submit.addWidget(self.submit_btn, 2, 0, 2, 1)
@@ -977,21 +1053,53 @@ class MainWindow(QMainWindow):
         row1_grid.setColumnStretch(1, 1)
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
-        self.scroll_area.setStyleSheet("QScrollArea { border: none; background-color: transparent; }")
         outer_grid.addWidget(self.scroll_area, 1, 0)
         outer_grid.setRowStretch(1, 1)
         self.flow_container = QWidget()
-        self.flow_container.setStyleSheet("background-color: transparent;")
+        self.flow_container.setObjectName("FlowContainer")
         self.flow_layout = AnimatedFlowLayout(self.flow_container, margin=0, h_spacing=10, v_spacing=10)
         self.scroll_area.setWidget(self.flow_container)
         self.lightbox = LightboxOverlay(self)
         self.toast_manager = ToastManager(self)
+        
+        self._original_stdout = sys.stdout
+        self._original_stderr = sys.stderr
+        
+        self.stdout_stream = EmittingStream(sys.stdout)
+        self.stdout_stream.textWritten.connect(self._on_stdout_written)
+        sys.stdout = self.stdout_stream
+        
+        self.stderr_stream = EmittingStream(sys.stderr)
+        self.stderr_stream.textWritten.connect(self._on_stderr_written)
+        sys.stderr = self.stderr_stream
+        sys.excepthook = self.handle_exception
     
     def showEvent(self, event):
         super().showEvent(event)
         if not hasattr(self, "_startup_toast_shown"):
             self._startup_toast_shown = True
             QTimer.singleShot(100, self._run_startup_tasks)
+    
+    def _on_stdout_written(self, text):
+        self.toast_manager.show_toast(text, duration=3000)
+
+    def _on_stderr_written(self, text):
+        self.toast_manager.show_toast(f"エラー: {text}", duration=5000)
+        
+    def handle_exception(self, exc_type, exc_value, exc_traceback):
+        if issubclass(exc_type, KeyboardInterrupt):
+            sys.__excepthook__(exc_type, exc_value, exc_traceback)
+            return
+        error_msg = f"{exc_type.__name__}: {exc_value}"
+        self._on_stderr_written(error_msg)
+        if self._original_stderr:
+            traceback.print_exception(exc_type, exc_value, exc_traceback, file=self._original_stderr)
+            
+    def closeEvent(self, event):
+        sys.stdout = getattr(self, '_original_stdout', sys.stdout)
+        sys.stderr = getattr(self, '_original_stderr', sys.stderr)
+        sys.excepthook = sys.__excepthook__
+        super().closeEvent(event)
     
     def _reset_all_combos(self):
         for combo in self.combo_box_map.values():
@@ -1002,9 +1110,22 @@ class MainWindow(QMainWindow):
             combo.blockSignals(False)
         self.update_submit_button_state()
     
+    def apply_theme(self, color_scheme=None):
+        if color_scheme is None:
+            color_scheme = QApplication.styleHints().colorScheme()
+        is_dark = (color_scheme == Qt.ColorScheme.Dark)
+        stylesheet = get_global_stylesheet(is_dark)
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            app.setStyleSheet(stylesheet)
+
     def update_submit_button_state(self, *args):
         for combo in self.combo_box_map.values():
-            combo.setStyleSheet("background-color: white;")
+            if combo.property("error"):
+                combo.setProperty("error", False)
+                combo.style().unpolish(combo)
+                combo.style().polish(combo)
+
         has_error = False
         error_cells = set()
         if self.searcher:
@@ -1025,7 +1146,10 @@ class MainWindow(QMainWindow):
                         for cell in cells:
                             error_cells.add(cell)
             for cell in error_cells:
-                self.combo_box_map[cell].setStyleSheet("background-color: #ffcccc;")
+                combo = self.combo_box_map[cell]
+                combo.setProperty("error", True)
+                combo.style().unpolish(combo)
+                combo.style().polish(combo)
         if self._is_processing:
             self.submit_btn.setEnabled(False)
             return
@@ -1054,7 +1178,7 @@ class MainWindow(QMainWindow):
                 valid_chars = [c for c in raw_chars if c in self.searcher.characters and c not in self.searcher.excluded_chars]
                 if valid_chars:
                     valid_chars_list = list(set(valid_chars))
-                    file_name = path.basename(file_path)
+                    file_name = os.path.basename(file_path)
                     index = combo_box.findText(file_name)
                     if index == -1:
                         combo_box.addItem(file_name, valid_chars_list)
@@ -1094,7 +1218,7 @@ class MainWindow(QMainWindow):
             data = combo.currentData()
             if isinstance(data, list):
                 domain_nodes[node_id] = data
-            elif text in self.searcher.characters:
+            elif self.searcher and text in self.searcher.characters:
                 partial_nodes[node_id] = text
         allow_duplicates = self.toggle_btn.isChecked()
         max_parents = self.spin_box.value()
@@ -1139,7 +1263,6 @@ class MainWindow(QMainWindow):
     def create_default_exclusion_file(self):
         if self.searcher:
             self.searcher.create_default_exclusion_file()
-            self.toast_manager.show_toast("デフォルト除外ファイルを作成しました", duration=3000)
         else:
             self.toast_manager.show_toast("初期化が完了していません", duration=3000)
     
@@ -1154,7 +1277,7 @@ class MainWindow(QMainWindow):
     def _run_startup_tasks(self):
         self.toast_manager.show_toast("起動処理を開始します...", duration=2000)
         QApplication.processEvents()
-        local_file = get_data_dir() / path.basename(FILE_PATH)
+        local_file = get_data_dir() / os.path.basename(FILE_PATH)
         sha_file = local_file.with_suffix(local_file.suffix + ".sha")
         is_updated = False
         if not local_file.exists():
@@ -1176,11 +1299,11 @@ class MainWindow(QMainWindow):
         if is_updated or not cache_file.exists():
             self.toast_manager.show_toast("キャッシュを構築しています...", duration=2000)
             QApplication.processEvents()
-            self.searcher.build_and_save_matrix(cache_file)
-            self.searcher.load_matrix(cache_file)
+            self.searcher.build_and_save_matrix(str(cache_file))
+            self.searcher.load_matrix(str(cache_file))
         elif cache_file.exists():
             try:
-                self.searcher.load_matrix(cache_file)
+                self.searcher.load_matrix(str(cache_file))
             except Exception as e:
                 self.toast_manager.show_toast(f"キャッシュの読み込み中にエラーが発生しました: {e}", duration=5000)
                 return
@@ -1218,9 +1341,8 @@ class MainWindow(QMainWindow):
         if last_exclude_path and P(last_exclude_path).exists():
             def handle_action(action):
                 if action == "はい":
-                    if self.searcher._load_excluded_characters(last_exclude_path):
+                    if self.searcher and self.searcher._load_excluded_characters(last_exclude_path):
                         save_settings({"last_exclude_path": self.searcher.last_exclude_file_path})
-                        self.toast_manager.show_toast("除外ファイルを読み込みました", duration=3000)
                         self._update_combo_boxes()
                 else:
                     self._prompt_exclude_file()
@@ -1233,9 +1355,8 @@ class MainWindow(QMainWindow):
             if action == "ファイルを選択":
                 file_path, _ = QFileDialog.getOpenFileName(self, "除外ファイルを選択", "", "Text Files (*.txt);;All Files (*)",options=QFileDialog.Option.DontUseNativeDialog)
                 if file_path:
-                    if self.searcher._load_excluded_characters(file_path):
+                    if self.searcher and self.searcher._load_excluded_characters(file_path):
                         save_settings({"last_exclude_path": self.searcher.last_exclude_file_path})
-                        self.toast_manager.show_toast("除外ファイルを読み込みました", duration=3000)
                         self._update_combo_boxes()
                     else:
                         self.toast_manager.show_toast("除外ファイルの読み込みに失敗しました", duration=3000)
