@@ -1,17 +1,48 @@
 # pylint: disable=too-many-lines too-many-statements too-many-locals too-many-arguments too-many-return-statements too-many-branches too-many-positional-arguments too-many-instance-attributes
+
 """
 ウマ娘プリティーダービーの「継承イベント」で最も相性の良い祖父母・親の組み合わせを探すツールのGUI版。
+
+# 動作には以下のライブラリが必要です:
+  - PySide6 : GUIの描画に使用します。
+  - requests : GitHub上のデータベースからキャラクター情報やゲーム内ステータス・相性を取得するために使用します。
+  - bitarray : ゲーム内ステータスや相性をビット配列に変換して処理を高速に行うために使用します。
+  - pyzstd : ビット配列をローカルキャッシュとして圧縮・解凍するために使用します(Python3.14以上では標準ライブラリ(compression.zstd)を使用します)。
+
+# 使用データの配置先:
+  - データは次のパスに配置されます : <USER>/AppData/Local/UmaSearch/
+  - 使用しない場合は、フォルダを削除することができます(後述の方法を使用できます)。
+
+# ファイル名変更による処理内容の変更(小ネタ)
+  - ファイル名に"offline"の文字列を入れて実行した場合、オンラインデータの更新確認を行わずに起動します。
+  - ファイル名に"reset"の文字列を入れて実行した場合、データフォルダの内容を全て削除したのち、起動します。オンラインデータの強制再取得を意図しています。
+  - ファイル名に"delete"の文字列を入れて実行した場合、データフォルダの内容とフォルダ自体の削除を試みます。起動は行いません。
+
+# 使い方
+  - 最低限、子のウマ娘を選択して探索で結果が出力されます。デフォルトでは親と祖に同じウマ娘を選択しません。また、同じ親ペアを持つ親祖ツリーは1つに制限されています。探索結果は10件出力されます。結果が10件に満たない場合、10件以下の出力となる可能性も存在します。
+  - 親祖に同じウマ娘を入れることを容認する場合、"親祖の重複を許可"のチェックボックスを"はい"に切り替えて探索してください。
+  - 同じ親ペアで祖の組み合わせが違うものを容認する場合、"同一の親ペア数"の数値欄を増やしてください。上限は下記の探索結果出力数によって変動します。
+  - 探索結果出力数を増やしたい場合、"探索拡張"のチェックボックスを入れて、数値欄を増やしてください。上限は100に制限しています。
+  - 所持していないウマ娘や意図的に探索処理から除外したいウマ娘を除外キャラクターファイル(.txt)としてインポートすることで探索に制限をかけることができます。ファイル内容はウマ娘名のカンマ区切りで記載します。"除外ファイルの新規作成"ボタンで実行パスにtxtファイルを生成します。デフォルトとして使用してください。
+  - 「親祖の特定の場所に、ある適性(長距離orマイルor芝orダートetc.)のウマ娘を指定して探索したい」→できます。各親祖ボックスの横にあるファイル選択ボタンから、除外ファイルと同様に、任意のウマ娘名をカンマ区切りで入力したファイルを個別に指定してください。そのボックスはそのファイル内のウマ娘に制限された状態で探索されます。
+  - 「子と祖のような関係に同じウマ娘を入れたい」→できません。ここでは相性0になる組み合わせは探索ボタンを無効化する処理を行っています。
+
 """
+
 import json
 import time
 import sys
 import os
 import traceback
+import subprocess
 from typing import List, Dict, Set, Optional, Tuple, FrozenSet
 from re import search, DOTALL
 from math import comb as nCr
 from itertools import combinations, product
-from compression.zstd import compress, decompress
+if sys.version_info >= (3, 14):
+    from compression.zstd import compress, decompress
+else:
+    from pyzstd import compress, decompress
 from heapq import heappush, heapreplace
 from pathlib import Path as P
 from requests import get
@@ -26,8 +57,21 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QGridLayout, QScrollArea,
     QPushButton, QSizePolicy, QLayout, QLabel, QVBoxLayout,
     QGraphicsOpacityEffect, QFrame, QComboBox, QHBoxLayout,
-    QFileDialog, QStyle, QSpinBox, QCheckBox, QAbstractSpinBox
+    QFileDialog, QStyle, QSpinBox, QCheckBox, QAbstractSpinBox,
+    QMessageBox
 )
+
+CURRENT_EXE_NAME = P(sys.argv[0]).name.lower()
+_keywords = ["reset", "delete", "offline"]
+_found_keywords = [kw for kw in _keywords if kw in CURRENT_EXE_NAME]
+if len(_found_keywords) > 1:
+    IS_RESET = False
+    IS_DELETE = False
+    IS_OFFLINE = False
+else:
+    IS_RESET = "reset" in _found_keywords
+    IS_DELETE = "delete" in _found_keywords
+    IS_OFFLINE = "offline" in _found_keywords
 
 OWNER = "mee1080"
 REPO = "umaishow"
@@ -317,6 +361,9 @@ def _record_update_timestamp():
 
 def update_file(local_file: P, sha_file: P, force: bool = False) -> bool:
     """update_file function"""
+    if IS_OFFLINE:
+        print("スキップ : オフラインモードのため")
+        return False
     if not force and _is_rate_limited():
         print("スキップ : 前回チェックから3分経過していないため")
         return False
@@ -1278,12 +1325,10 @@ class MainWindow(QMainWindow):
         spin_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         spin_layout.addWidget(spin_label)
         self.spin_box = QSpinBox()
-        self.spin_box.setRange(1, 9999)
-        self.spin_box.setProperty("logical_max", 10)
+        self.spin_box.setRange(1, 10)
         self.spin_box.setToolTip("入力可能範囲: 1 〜 10")
         self.spin_box.setSingleStep(1)
         self.spin_box.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
-        self.spin_box.editingFinished.connect(self._correct_spin_box) # pylint: disable=no-member
         self.spin_box.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         spin_layout.addWidget(self.spin_box)
         grid_4x3.addWidget(spin_container, 2, 0)
@@ -1316,13 +1361,11 @@ class MainWindow(QMainWindow):
         self.expand_cb = QCheckBox()
         expand_layout.addWidget(self.expand_cb)
         self.expand_spin = QSpinBox()
-        self.expand_spin.setRange(10, 9999)
-        self.expand_spin.setProperty("logical_max", 100)
+        self.expand_spin.setRange(10, 100)
         self.expand_spin.setToolTip("入力可能範囲: 10 〜 100")
         self.expand_spin.setSingleStep(1)
         self.expand_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
         self.expand_spin.setEnabled(False)
-        self.expand_spin.editingFinished.connect(self._correct_expand_spin) # pylint: disable=no-member
         self.expand_spin.valueChanged.connect(self._update_spin_box_max) # pylint: disable=no-member
         expand_layout.addWidget(self.expand_spin)
         self.expand_cb.toggled.connect(self._on_expand_toggled) # pylint: disable=no-member
@@ -1349,6 +1392,12 @@ class MainWindow(QMainWindow):
         self.scroll_area.setWidget(self.flow_container)
         self.lightbox = LightboxOverlay(self)
         self.toast_manager = ToastManager(self)
+
+        self._toast_timer = QTimer(self)
+        self._toast_timer.setSingleShot(True)
+        self._toast_timer.timeout.connect(self._show_clamped_toast)
+        self._last_clamped_max = None
+
         self._original_stdout = sys.stdout
         self._original_stderr = sys.stderr
         self.stdout_stream = EmittingStream(self)
@@ -1486,7 +1535,7 @@ class MainWindow(QMainWindow):
                     file_name = os.path.basename(file_path)
                     index = combo_box.findText(file_name)
                     if index == -1:
-                        combo_box.add_item(file_name, valid_chars_list)
+                        combo_box.addItem(file_name, valid_chars_list)
                         index = combo_box.count() - 1
                     else:
                         combo_box.setItemData(index, valid_chars_list)
@@ -1540,7 +1589,15 @@ class MainWindow(QMainWindow):
         self._search_thread.finished_search.connect(
             lambda res, mr=max_res: self._on_search_finished(res, mr)
         )
+        self._search_thread.error_occurred.connect(self._on_search_error)
         self._search_thread.start()
+
+    def _on_search_error(self, message):
+        """_on_search_error function"""
+        self._is_processing = False
+        self.submit_btn.setText("探索")
+        self.update_submit_button_state()
+        self.toast_manager.show_toast(f"探索中にエラーが発生しました: {message}", duration=5000)
 
     def _on_search_finished(self, results, max_res):
         """_on_search_finished function"""
@@ -1646,31 +1703,26 @@ class MainWindow(QMainWindow):
             self._expand_warned = True
         self._update_spin_box_max()
 
-    def _correct_spin_box(self):
-        """_correct_spin_box function"""
-        logical_max = self.spin_box.property("logical_max")
-        if self.spin_box.value() > logical_max:
-            self.spin_box.setValue(logical_max)
-            self.toast_manager.show_toast(f"値が上限値{logical_max}に変更されました", duration=3000)
-
-    def _correct_expand_spin(self):
-        """_correct_expand_spin function"""
-        logical_max = self.expand_spin.property("logical_max")
-        if self.expand_spin.value() > logical_max:
-            self.expand_spin.setValue(logical_max)
-            self.toast_manager.show_toast(f"値が上限値{logical_max}に変更されました", duration=3000)
-
     def _update_spin_box_max(self, *_args):
         """_update_spin_box_max function"""
         if self.expand_cb.isChecked():
             new_max = self.expand_spin.value()
         else:
             new_max = 10
-        self.spin_box.setProperty("logical_max", new_max)
+
+        old_val = self.spin_box.value()
+        self.spin_box.setMaximum(new_max)
         self.spin_box.setToolTip(f"入力可能範囲: 1 〜 {new_max}")
-        if self.spin_box.value() > new_max:
-            self.spin_box.setValue(new_max)
-            self.toast_manager.show_toast(f"値が上限値{new_max}に変更されました", duration=3000)
+
+        if old_val > new_max:
+            self._last_clamped_max = new_max
+            self._toast_timer.start(500)
+
+    def _show_clamped_toast(self):
+        """_show_clamped_toast function"""
+        if self._last_clamped_max is not None:
+            self.toast_manager.show_toast(f"値が上限値{self._last_clamped_max}に変更されました", duration=3000)
+            self._last_clamped_max = None
 
     def _update_combo_boxes(self):
         """_update_combo_boxes function"""
@@ -1732,6 +1784,64 @@ class MainWindow(QMainWindow):
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+
+    is_reset = IS_RESET
+    is_delete = IS_DELETE
+
+    if is_reset or is_delete:
+        data_dir = get_data_dir()
+        if data_dir.exists() and data_dir.is_dir():
+            safe_files = {
+                "settings.json",
+                "matrix_cache.bin",
+                os.path.basename(FILE_PATH),
+                os.path.basename(FILE_PATH) + ".sha"
+            }
+            # 安全装置: ホワイトリストに含まれるファイルのみ削除
+            for f in data_dir.iterdir():
+                if f.is_file() and f.name in safe_files:
+                    try:
+                        f.unlink()
+                    except Exception as e: # pylint: disable=broad-exception-caught
+                        print(f"Failed to delete {f.name}: {e}")
+        else:
+            msg = QMessageBox()
+            msg.setWindowTitle("処理結果")
+            msg.setText("データフォルダが見つかりませんでした")
+            msg.exec()
+            sys.exit(1)
+
+        if is_delete:
+            delete_success = False
+            if data_dir.exists() and data_dir.is_dir():
+                try:
+                    os.rmdir(data_dir)
+                    delete_success = True
+                except OSError:
+                    pass
+
+            msg = QMessageBox()
+            msg.setWindowTitle("処理結果")
+            if delete_success:
+                msg.setText("データフォルダの削除が完了しました")
+            else:
+                msg.setText(f"データフォルダの削除に失敗しました\n手動で以下のフォルダを削除する必要があります\n\n{data_dir}")
+            msg.exec()
+            if not delete_success:
+                abs_path = os.path.abspath(data_dir)
+                if sys.platform == 'win32':
+                    subprocess.run(['explorer', abs_path])
+                elif sys.platform == 'darwin':
+                    subprocess.run(['open', abs_path])
+                else:
+                    subprocess.run(['xdg-open', abs_path])
+                sys.exit(1)
+            sys.exit(0)
+        msg = QMessageBox()
+        msg.setWindowTitle("処理結果")
+        msg.setText("データフォルダのリセットが完了しました\n\n起動します")
+        msg.exec()
+
     window = MainWindow()
     window.show()
     sys.exit(app.exec())
