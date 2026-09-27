@@ -11,6 +11,8 @@ from pathlib import Path as P
 from bitarray import bitarray
 from bitarray.util import int2ba, ba2int
 
+from core.race_data import RaceDatabase
+
 if sys.version_info >= (3, 14):
     from compression.zstd import compress, decompress
 else:
@@ -34,6 +36,23 @@ class CompatibilitySearcher:
         self.char_to_index = {}
         self.has_matrix_cache = False
         self._score_cache = {}
+        self.use_race_bonus = False
+        self._race_bonus_cache: Dict[Tuple[str, str], int] = {}
+
+    def set_use_race_bonus(self, enabled: bool):
+        """set_use_race_bonus function"""
+        self.use_race_bonus = enabled
+
+    def _get_race_bonus(self, c1: str, c2: str) -> int:
+        """_get_race_bonus function"""
+        if not self.use_race_bonus:
+            return 0
+        key = (c1, c2) if c1 <= c2 else (c2, c1)
+        if key in self._race_bonus_cache:
+            return self._race_bonus_cache[key]
+        bonus = RaceDatabase.get_bonus_score(c1, c2)
+        self._race_bonus_cache[key] = bonus
+        return bonus
 
     def _get_2d_idx(self, num_chars: int, i: int, j: int) -> int:
         """_get_2d_idx function"""
@@ -226,8 +245,8 @@ class CompatibilitySearcher:
         """_get_branch_candidates function"""
         candidates = []
         if fixed_g1 and fixed_g2:
-            s1 = self._common_elements_score([v1, vp, fixed_g1])
-            s2 = self._common_elements_score([v1, vp, fixed_g2])
+            s1 = self._common_elements_score([v1, vp, fixed_g1]) + self._get_race_bonus(vp, fixed_g1)
+            s2 = self._common_elements_score([v1, vp, fixed_g2]) + self._get_race_bonus(vp, fixed_g2)
             total = s1 + s2
             return total, [(min(fixed_g1, fixed_g2), max(fixed_g1, fixed_g2), total)]
         if fixed_g1 or fixed_g2:
@@ -236,11 +255,11 @@ class CompatibilitySearcher:
                 return 0, []
             domain_g = domain_g2 if fixed_g1 else domain_g1
             possible_g = [g for g in domain_g if g not in (v1, vp)]
-            s1 = self._common_elements_score([v1, vp, fixed_g])
+            s1 = self._common_elements_score([v1, vp, fixed_g]) + self._get_race_bonus(vp, fixed_g)
             for g in possible_g:
                 if g == fixed_g:
                     continue
-                s2 = self._common_elements_score([v1, vp, g])
+                s2 = self._common_elements_score([v1, vp, g]) + self._get_race_bonus(vp, g)
                 candidates.append((min(fixed_g, g), max(fixed_g, g), s1 + s2))
             sorted_candidates = sorted(candidates, key=lambda x: x[2], reverse=True)
             max_score = sorted_candidates[0][2] if sorted_candidates else 0
@@ -252,17 +271,18 @@ class CompatibilitySearcher:
             single_scores = []
             for g in possible_g1:
                 mask = base_mask & self.character_masks.get(g, 0)
-                single_scores.append((self._calc_score_from_mask(mask), g))
+                score = self._calc_score_from_mask(mask) + self._get_race_bonus(vp, g)
+                single_scores.append((score, g))
             single_scores.sort(key=lambda x: x[0], reverse=True)
             for (s1, g1), (s2, g2) in combinations(single_scores, 2):
                 candidates.append((min(g1, g2), max(g1, g2), s1 + s2))
         else:
             g1_scores = [
-                (self._calc_score_from_mask(base_mask & self.character_masks.get(g, 0)), g)
+                (self._calc_score_from_mask(base_mask & self.character_masks.get(g, 0)) + self._get_race_bonus(vp, g), g)
                 for g in possible_g1
             ]
             g2_scores = [
-                (self._calc_score_from_mask(base_mask & self.character_masks.get(g, 0)), g)
+                (self._calc_score_from_mask(base_mask & self.character_masks.get(g, 0)) + self._get_race_bonus(vp, g), g)
                 for g in possible_g2
             ]
             for (s1, g1), (s2, g2) in product(g1_scores, g2_scores):
@@ -285,9 +305,21 @@ class CompatibilitySearcher:
         max_results: int = 10,
         time_limit: int = 120,
         max_per_parent: Optional[int] = None,
-        domain_nodes: Optional[Dict[int, List[str]]] = None
+        domain_nodes: Optional[Dict[int, List[str]]] = None,
+        use_race_bonus: Optional[bool] = None
     ) -> List[Dict]:
         """solve_tree_puzzle function"""
+        if use_race_bonus is not None:
+            orig_use_race_bonus = self.use_race_bonus
+            self.use_race_bonus = use_race_bonus
+            try:
+                return self.solve_tree_puzzle(
+                    fixed_nodes, allow_duplicates, max_results,
+                    time_limit, max_per_parent, domain_nodes
+                )
+            finally:
+                self.use_race_bonus = orig_use_race_bonus
+
         if domain_nodes is None:
             domain_nodes = {}
         start_time = time.time()
@@ -333,6 +365,8 @@ class CompatibilitySearcher:
             if is_symmetric_search and v2 > v3:
                 continue
             base = v1_pair_cache[v2] + v1_pair_cache[v3] + self._common_elements_score([v2, v3])
+            if self.use_race_bonus:
+                base += self._get_race_bonus(v2, v3)
             ub = base + left_branch_info[v2][0] + right_branch_info[v3][0]
             parent_pairs.append((ub, base, v2, v3))
         parent_pairs.sort(key=lambda x: x[0], reverse=True)
@@ -396,12 +430,16 @@ class CompatibilitySearcher:
         partial_nodes: Dict[int, str],
         allow_duplicates: bool,
         domain_nodes: Optional[Dict[int, List[str]]] = None,
+        use_race_bonus: Optional[bool] = None,
         **kwargs
     ) -> List[Dict]:
         """search_puzzle_path function"""
         fixed = {1: root_character}
         fixed.update(partial_nodes)
-        return self.solve_tree_puzzle(fixed, allow_duplicates, domain_nodes=domain_nodes, **kwargs)
+        return self.solve_tree_puzzle(
+            fixed, allow_duplicates, domain_nodes=domain_nodes,
+            use_race_bonus=use_race_bonus, **kwargs
+        )
 
     def create_default_exclusion_file(self):
         """create_default_exclusion_file function"""

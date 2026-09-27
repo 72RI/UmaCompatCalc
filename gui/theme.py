@@ -66,6 +66,43 @@ def get_global_stylesheet(is_dark: bool) -> str:
         QMainWindow {{
             background-color: {p["bg_base"]};
         }}
+        QMenuBar {{
+            background-color: {p["bg_base"]};
+            color: {p["text_main"]};
+        }}
+        QMenuBar::item {{
+            background-color: transparent;
+            padding: 4px 8px;
+        }}
+        QMenuBar::item:selected {{
+            background-color: {p["bg_box_hover"]};
+            border-radius: 4px;
+        }}
+        QMenuBar::item:disabled {{
+            color: {p["text_input_disabled"]};
+        }}
+        QMenu {{
+            background-color: {p["bg_box"]};
+            color: {p["text_main"]};
+            border: 1px solid {p["border_box"]};
+            padding: 4px 0px;
+        }}
+        QMenu::item {{
+            background-color: transparent;
+            padding: 6px 24px;
+        }}
+        QMenu::item:selected {{
+            background-color: {p["bg_box_hover"]};
+        }}
+        QMenu::item:disabled {{
+            color: {p["text_input_disabled"]};
+            background-color: {p["bg_input_disabled"]};
+        }}
+        QMenu::separator {{
+            height: 1px;
+            background-color: {p["border_box"]};
+            margin: 4px 0px;
+        }}
         #CentralWidget {{
             background-color: {p["bg_main"]};
         }}
