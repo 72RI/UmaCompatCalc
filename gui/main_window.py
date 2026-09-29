@@ -1,10 +1,10 @@
 """Main application window for UmaSearch."""
 
-import os
 import sys
-import traceback
-from typing import List, Dict
+from os.path import basename
 from pathlib import Path as P
+from typing import List, Dict
+from traceback import print_exception
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction
@@ -248,7 +248,7 @@ class MainWindow(QMainWindow):
         error_msg = f"{exc_type.__name__}: {exc_value}"
         self._on_stderr_written(error_msg)
         if self._original_stderr:
-            traceback.print_exception(
+            print_exception(
                 exc_type, exc_value, exc_traceback, file=self._original_stderr
             )
 
@@ -349,7 +349,7 @@ class MainWindow(QMainWindow):
                 ]
                 if valid_chars:
                     valid_chars_list = list(set(valid_chars))
-                    file_name = os.path.basename(file_path)
+                    file_name = basename(file_path)
                     index = combo_box.findText(file_name)
                     if index == -1:
                         combo_box.addItem(file_name, valid_chars_list)
@@ -480,7 +480,7 @@ class MainWindow(QMainWindow):
         """_run_startup_tasks function"""
         self.toast_manager.show_toast("起動処理を開始します...", duration=2000)
         QApplication.processEvents()
-        local_file = get_data_dir() / os.path.basename(FILE_PATH)
+        local_file = get_data_dir() / basename(FILE_PATH)
         sha_file = local_file.with_suffix(local_file.suffix + ".sha")
         is_updated = False
         if not local_file.exists():
@@ -511,7 +511,11 @@ class MainWindow(QMainWindow):
             self.searcher.load_matrix(str(cache_file))
         elif cache_file.exists():
             try:
-                self.searcher.load_matrix(str(cache_file))
+                if not self.searcher.load_matrix(str(cache_file)):
+                    self.toast_manager.show_toast("キャッシュ形式を更新しています...", duration=2000)
+                    QApplication.processEvents()
+                    self.searcher.build_and_save_matrix(str(cache_file))
+                    self.searcher.load_matrix(str(cache_file))
             except Exception as e: # pylint: disable=broad-exception-caught
                 self.toast_manager.show_toast(f"キャッシュの読み込み中にエラーが発生しました: {e}", duration=5000)
                 return

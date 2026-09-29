@@ -4,7 +4,8 @@ import os
 import json
 import time
 from pathlib import Path as P
-from requests import get
+import urllib.request
+import urllib.parse
 
 from core.constants import (
     APP_NAME, OWNER, REPO, BRANCH, FILE_PATH, IS_OFFLINE
@@ -77,17 +78,23 @@ def update_file(local_file: P, sha_file: P, force: bool = False) -> bool:
         print("スキップ : 前回チェックから3分経過していないため")
         return False
     try:
-        url = f"https://api.github.com/repos/{OWNER}/{REPO}/commits"
-        params = {"path": FILE_PATH, "per_page": 1, "sha": BRANCH}
-        r = get(url, params=params, timeout=(3, 5))
-        r.raise_for_status()
+        api_url = f"https://api.github.com/repos/{OWNER}/{REPO}/commits"
+        query_params = urllib.parse.urlencode({"path": FILE_PATH, "per_page": 1, "sha": BRANCH})
+        req = urllib.request.Request(
+            f"{api_url}?{query_params}",
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"}
+        )
+        with urllib.request.urlopen(req, timeout=5) as response:
+            commits = json.loads(response.read().decode("utf-8"))
         _record_update_timestamp()
-        latest_sha = r.json()[0]["sha"]
+        latest_sha = commits[0]["sha"]
         local_sha = sha_file.read_text().strip() if sha_file.exists() else None
         if local_sha != latest_sha:
             print("更新あり → ダウンロードします")
             raw_url = f"https://raw.githubusercontent.com/{OWNER}/{REPO}/{BRANCH}/{FILE_PATH}"
-            data = get(raw_url, timeout=(3, 10)).text
+            req_raw = urllib.request.Request(raw_url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"})
+            with urllib.request.urlopen(req_raw, timeout=10) as response:
+                data = response.read().decode("utf-8")
             local_file.parent.mkdir(parents=True, exist_ok=True)
             local_file.write_text(data, encoding="utf-8")
             sha_file.write_text(latest_sha)

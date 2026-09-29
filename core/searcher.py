@@ -1,6 +1,5 @@
 """Compatibility calculation and tree puzzle search engine."""
 
-import sys
 import time
 from typing import List, Dict, Set, Optional, Tuple
 from re import search, DOTALL
@@ -8,15 +7,9 @@ from math import comb as nCr
 from itertools import combinations, product
 from heapq import heappush, heapreplace
 from pathlib import Path as P
-from bitarray import bitarray
-from bitarray.util import int2ba, ba2int
+from zlib import compress, decompress
 
 from core.race_data import RaceDatabase
-
-if sys.version_info >= (3, 14):
-    from compression.zstd import compress, decompress
-else:
-    from pyzstd import compress, decompress
 
 class CompatibilitySearcher:
     """CompatibilitySearcher Class"""
@@ -31,8 +24,8 @@ class CompatibilitySearcher:
         self._load_data_from_source()
         self.excluded_chars: Set[str] = set()
         self.last_exclude_file_path: Optional[str] = None
-        self.ba_2d = None
-        self.ba_3d = None
+        self.b_2d: Optional[bytes] = None
+        self.b_3d: Optional[bytes] = None
         self.char_to_index = {}
         self.has_matrix_cache = False
         self._score_cache = {}
@@ -129,18 +122,18 @@ class CompatibilitySearcher:
 
     def build_and_save_matrix(self, cache_path: str):
         """build_and_save_matrix function"""
-        ba_2d = bitarray()
-        ba_3d = bitarray()
+        b_2d = bytearray()
+        b_3d = bytearray()
         for c1, c2 in combinations(self.characters, 2):
             score = self._calc_score_from_mask(self.character_masks[c1] & self.character_masks[c2])
-            ba_2d.extend(int2ba(score, length=8))
+            b_2d.append(score)
         for c1, c2, c3 in combinations(self.characters, 3):
             score = self._calc_score_from_mask(
                 self.character_masks[c1] & self.character_masks[c2] & self.character_masks[c3]
             )
-            ba_3d.extend(int2ba(score, length=8))
-        full_ba = ba_2d + ba_3d
-        compressed_data = compress(full_ba.tobytes())
+            b_3d.append(score)
+        full_bytes = bytes(b_2d + b_3d)
+        compressed_data = compress(full_bytes)
         with open(cache_path, 'wb') as file:
             file.write(compressed_data)
         print("キャッシュの保存が完了しました")
@@ -151,15 +144,13 @@ class CompatibilitySearcher:
             with open(cache_path, 'rb') as file:
                 compressed_data = file.read()
             decompressed_data = decompress(compressed_data)
-            full_ba = bitarray()
-            full_ba.frombytes(decompressed_data)
             num_chars = len(self.characters)
             num_2d = nCr(num_chars, 2)
-            expected_bits = (num_2d + nCr(num_chars, 3)) * 8
-            if len(full_ba) < expected_bits:
+            expected_bytes = num_2d + nCr(num_chars, 3)
+            if len(decompressed_data) < expected_bytes:
                 return False
-            self.ba_2d = full_ba[:num_2d * 8]
-            self.ba_3d = full_ba[num_2d * 8:]
+            self.b_2d = decompressed_data[:num_2d]
+            self.b_3d = decompressed_data[num_2d:]
             self.char_to_index = {c: i for i, c in enumerate(self.characters)}
             self.has_matrix_cache = True
             print("キャッシュを読み込みました")
@@ -214,10 +205,10 @@ class CompatibilitySearcher:
         num_chars = len(self.characters)
         if n_chars == 2:
             idx = self._get_2d_idx(num_chars, indices[0], indices[1])
-            return ba2int(self.ba_2d[idx * 8 : (idx + 1) * 8])
+            return self.b_2d[idx]
         if n_chars == 3:
             idx = self._get_3d_idx(num_chars, indices[0], indices[1], indices[2])
-            return ba2int(self.ba_3d[idx * 8 : (idx + 1) * 8])
+            return self.b_3d[idx]
         return fallback_score()
 
     def _calc_score_from_mask(self, mask: int) -> int:
