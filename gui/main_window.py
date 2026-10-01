@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (
 from core.constants import FILE_PATH
 from core.puzzle import PuzzleStructure
 from core.storage import (
-    get_data_dir, _get_cache_file, load_settings, save_settings, update_file
+    get_data_dir, _get_cache_file, load_settings, save_settings, update_file,
+    UpdateResult
 )
 from core.searcher import CompatibilitySearcher
 from gui.theme import get_global_stylesheet
@@ -482,13 +483,14 @@ class MainWindow(QMainWindow):
         QApplication.processEvents()
         local_file = get_data_dir() / basename(FILE_PATH)
         sha_file = local_file.with_suffix(local_file.suffix + ".sha")
-        is_updated = False
+        update_result = UpdateResult(False)
         if not local_file.exists():
             self.toast_manager.show_toast("ローカルにファイルが存在しません \n GitHubから取得します", duration=3000)
             QApplication.processEvents()
-            is_updated = update_file(local_file, sha_file, force=True)
+            update_result = update_file(local_file, sha_file, force=True)
         else:
-            is_updated = update_file(local_file, sha_file)
+            update_result = update_file(local_file, sha_file)
+        is_updated = bool(update_result)
         try:
             self.searcher = CompatibilitySearcher(str(local_file))
         except (FileNotFoundError, ValueError, RuntimeError) as e:
@@ -519,7 +521,74 @@ class MainWindow(QMainWindow):
             except Exception as e: # pylint: disable=broad-exception-caught
                 self.toast_manager.show_toast(f"キャッシュの読み込み中にエラーが発生しました: {e}", duration=5000)
                 return
+
+        if update_result.updated_characters:
+            names = "、".join(update_result.updated_characters)
+            self.toast_manager.show_toast(
+                f"相性データが更新されました:\n{names}",
+                duration=4000
+            )
+
+        if update_result.added_characters:
+            self._show_new_characters_toast(
+                update_result.added_characters,
+                settings.get("last_exclude_path")
+            )
+
         self._finish_startup(settings)
+
+    def _show_new_characters_toast(self, added_characters: list, last_exclude_path: str):
+        """_show_new_characters_toast function"""
+        has_valid_exclude_file = bool(
+            last_exclude_path and P(last_exclude_path).exists()
+        )
+        actions = ["OK", "キャラクターを除外する"] if has_valid_exclude_file else ["OK"]
+        names = "、".join(added_characters)
+
+        def on_action(action: str):
+            """on_action function"""
+            if action == "キャラクターを除外する":
+                self._append_to_exclude_file(last_exclude_path, added_characters)
+
+        self.toast_manager.show_toast(
+            f"新キャラクターが追加されました:\n{names}",
+            duration=0,
+            actions=actions,
+            callback=on_action
+        )
+
+    def _append_to_exclude_file(self, file_path: str, characters: list):
+        """_append_to_exclude_file function"""
+        try:
+            p = P(file_path)
+            content = p.read_text(encoding="utf-8") if p.exists() else ""
+            existing_chars = {c.strip() for c in content.split(',') if c.strip()}
+            to_add = [c for c in characters if c not in existing_chars]
+
+            if not to_add:
+                self.toast_manager.show_toast("既に対象キャラクターは除外されています", duration=3000)
+                return
+
+            stripped = content.rstrip()
+            if not stripped:
+                new_content = ",\n".join(to_add) + "\n"
+            else:
+                sep = ",\n" if not stripped.endswith(",") else "\n"
+                new_content = stripped + sep + ",\n".join(to_add) + "\n"
+
+            p.write_text(new_content, encoding="utf-8")
+
+            if self.searcher and self.searcher.load_excluded_characters(str(p)):
+                save_settings({"last_exclude_path": self.searcher.last_exclude_file_path})
+                self._update_combo_boxes()
+                self._update_unload_action_state()
+                self._reset_all_combos()
+                self.toast_manager.show_toast(
+                    f"除外ファイルに追記しました: {len(to_add)}名",
+                    duration=3000
+                )
+        except Exception as e: # pylint: disable=broad-exception-caught
+            self.toast_manager.show_toast(f"追記中にエラーが発生しました: {e}", duration=4000)
 
     def _on_race_bonus_toggled(self, checked: bool):
         """_on_race_bonus_toggled function"""

@@ -36,9 +36,9 @@ from core.constants import (
 )
 from core.puzzle import PuzzleStructure
 from core.storage import (
-    get_data_dir, load_settings, save_settings, update_file
+    get_data_dir, load_settings, save_settings, update_file, UpdateResult
 )
-from core.searcher import CompatibilitySearcher
+from core.searcher import CompatibilitySearcher, parse_chara_data
 from gui.theme import THEME_PALETTE, get_global_stylesheet
 from gui.layout import AnimatedFlowLayout
 from gui.widgets import ResultGridWidget, ClickableBox, LightboxOverlay
@@ -51,8 +51,8 @@ __all__ = [
     "CURRENT_EXE_NAME", "IS_RESET", "IS_DELETE", "IS_OFFLINE",
     "OWNER", "REPO", "BRANCH", "FILE_PATH", "APP_NAME",
     "PuzzleStructure",
-    "get_data_dir", "load_settings", "save_settings", "update_file",
-    "CompatibilitySearcher",
+    "get_data_dir", "load_settings", "save_settings", "update_file", "UpdateResult",
+    "CompatibilitySearcher", "parse_chara_data",
     "THEME_PALETTE", "get_global_stylesheet",
     "AnimatedFlowLayout",
     "ResultGridWidget", "ClickableBox", "LightboxOverlay",

@@ -11,6 +11,23 @@ from zlib import compress, decompress
 
 from core.race_data import RaceDatabase
 
+def parse_chara_data(content: str) -> Dict[str, Set[str]]:
+    """Source.kt のテキストからキャラクター名と相性要素セットの辞書を抽出する"""
+    chara_match = search(r'const val chara: String = """(.*?)"""', content, DOTALL)
+    if not chara_match:
+        return {}
+    chara_lines = chara_match.group(1).strip().split('\n')
+    data: Dict[str, Set[str]] = {}
+    for line in chara_lines:
+        line = line.strip()
+        if not line or ':' not in line:
+            continue
+        name, elements_str = line.split(':', 1)
+        name = name.strip()
+        elements = {elem.strip() for elem in elements_str.split(',') if elem.strip()}
+        data[name] = elements
+    return data
+
 class CompatibilitySearcher:
     """CompatibilitySearcher Class"""
     def __init__(self, source_file_path: str):
@@ -65,18 +82,10 @@ class CompatibilitySearcher:
                 content = f.read()
             self.character_data.clear()
             self.element_scores.clear()
-            chara_match = search(r'const val chara: String = """(.*?)"""', content, DOTALL)
-            if not chara_match:
+            chara_data = parse_chara_data(content)
+            if not chara_data:
                 raise ValueError("ソースファイル内に 'const val chara' の定義が見つかりません。")
-            chara_lines = chara_match.group(1).strip().split('\n')
-            for line in chara_lines:
-                line = line.strip()
-                if not line or ':' not in line:
-                    continue
-                name, elements_str = line.split(':', 1)
-                name = name.strip()
-                elements = {elem.strip() for elem in elements_str.split(',') if elem.strip()}
-                self.character_data[name] = elements
+            self.character_data = chara_data
             self.characters = list(self.character_data.keys())
             print(f"キャラクターデータ読み込み: {len(self.characters)}キャラクター")
             relation_match = search(r'const val relation: String = """(.*?)"""', content, DOTALL)
