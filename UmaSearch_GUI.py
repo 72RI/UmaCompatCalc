@@ -2,10 +2,7 @@
 ウマ娘プリティーダービーの「継承イベント」で最も相性の良い祖父母・親の組み合わせを探すツールのGUI版。
 
 # 動作には以下のライブラリが必要です:
-  - PySide6 : GUIの描画に使用します。
-  - requests : GitHub上のデータベースからキャラクター情報やゲーム内ステータス・相性を取得するために使用します。
-  - bitarray : ゲーム内ステータスや相性をビット配列に変換して処理を高速に行うために使用します。
-  - pyzstd : ビット配列をローカルキャッシュとして圧縮・解凍するために使用します(Python3.14以上では標準ライブラリ(compression.zstd)を使用します)。
+  - PySide6 : GUIの描画に使用します（通信・探索・キャッシュ処理等はすべて標準ライブラリで動作します）。
 
 # 使用データの配置先:
   - データは次のパスに配置されます : <USER>/AppData/Local/UmaSearch/
@@ -39,9 +36,9 @@ from core.constants import (
 )
 from core.puzzle import PuzzleStructure
 from core.storage import (
-    get_data_dir, load_settings, save_settings, update_file
+    get_data_dir, load_settings, save_settings, update_file, UpdateResult
 )
-from core.searcher import CompatibilitySearcher
+from core.searcher import CompatibilitySearcher, parse_chara_data
 from gui.theme import THEME_PALETTE, get_global_stylesheet
 from gui.layout import AnimatedFlowLayout
 from gui.widgets import ResultGridWidget, ClickableBox, LightboxOverlay
@@ -54,8 +51,8 @@ __all__ = [
     "CURRENT_EXE_NAME", "IS_RESET", "IS_DELETE", "IS_OFFLINE",
     "OWNER", "REPO", "BRANCH", "FILE_PATH", "APP_NAME",
     "PuzzleStructure",
-    "get_data_dir", "load_settings", "save_settings", "update_file",
-    "CompatibilitySearcher",
+    "get_data_dir", "load_settings", "save_settings", "update_file", "UpdateResult",
+    "CompatibilitySearcher", "parse_chara_data",
     "THEME_PALETTE", "get_global_stylesheet",
     "AnimatedFlowLayout",
     "ResultGridWidget", "ClickableBox", "LightboxOverlay",

@@ -25,6 +25,7 @@ class ToastNotification(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(15, 10, 15, 10)
         self.label = QLabel(message)
+        # self.label.setWordWrap(True)
         layout.addWidget(self.label)
         if actions:
             btn_layout = QHBoxLayout()

@@ -1,12 +1,13 @@
 """Main application window for UmaSearch."""
 
-import os
 import sys
-import traceback
-from typing import List, Dict
+from os.path import basename
 from pathlib import Path as P
+from typing import List, Dict
+from traceback import print_exception
 
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QGridLayout, QScrollArea,
     QPushButton, QSizePolicy, QLabel, QHBoxLayout, QComboBox,
@@ -16,7 +17,8 @@ from PySide6.QtWidgets import (
 from core.constants import FILE_PATH
 from core.puzzle import PuzzleStructure
 from core.storage import (
-    get_data_dir, _get_cache_file, load_settings, save_settings, update_file
+    get_data_dir, _get_cache_file, load_settings, save_settings, update_file,
+    UpdateResult
 )
 from core.searcher import CompatibilitySearcher
 from gui.theme import get_global_stylesheet
@@ -42,6 +44,32 @@ class MainWindow(QMainWindow):
         self._is_processing = False
         self.searcher = None
         self._expand_warned = False
+
+        menu_bar = self.menuBar()
+
+        options_menu = menu_bar.addMenu("オプション")
+        self.reload_excl_action = QAction("除外ファイルのリロード", self)
+        self.reload_excl_action.triggered.connect(self._on_reload_exclude_file)
+        options_menu.addAction(self.reload_excl_action)
+
+        self.unload_excl_action = QAction("アンロード", self)
+        self.unload_excl_action.setCheckable(True)
+        self.unload_excl_action.setChecked(False)
+        self.unload_excl_action.setEnabled(False)
+        self.unload_excl_action.triggered.connect(self._on_unload_exclude_file)
+        options_menu.addAction(self.unload_excl_action)
+
+        self.create_excl_action = QAction("除外ファイルの新規作成", self)
+        self.create_excl_action.triggered.connect(self.create_default_exclusion_file)
+        options_menu.addAction(self.create_excl_action)
+
+        options_menu.addSeparator()
+
+        self.race_bonus_action = QAction("共通レースボーナス(+3点/G1)を考慮する", self)
+        self.race_bonus_action.setCheckable(True)
+        self.race_bonus_action.toggled.connect(self._on_race_bonus_toggled)
+        options_menu.addAction(self.race_bonus_action)
+
         central_widget = QWidget()
         central_widget.setObjectName("CentralWidget")
         self.setCentralWidget(central_widget)
@@ -142,12 +170,6 @@ class MainWindow(QMainWindow):
         grid_submit = QGridLayout(col3_container)
         grid_submit.setContentsMargins(0, 0, 0, 0)
         grid_submit.setSpacing(5)
-        self.create_excl_btn = QPushButton("除外ファイルの\n新規作成")
-        self.create_excl_btn.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
-        )
-        self.create_excl_btn.clicked.connect(self.create_default_exclusion_file) # pylint: disable=no-member
-        grid_submit.addWidget(self.create_excl_btn, 0, 0, 1, 1)
         expand_container = QWidget()
         expand_layout = QHBoxLayout(expand_container)
         expand_layout.setContentsMargins(0, 0, 0, 0)
@@ -167,16 +189,14 @@ class MainWindow(QMainWindow):
         self.expand_spin.valueChanged.connect(self._update_spin_box_max) # pylint: disable=no-member
         expand_layout.addWidget(self.expand_spin)
         self.expand_cb.toggled.connect(self._on_expand_toggled) # pylint: disable=no-member
-        grid_submit.addWidget(expand_container, 1, 0, 1, 1)
+        grid_submit.addWidget(expand_container, 0, 0, 1, 1)
         self.submit_btn = QPushButton("探索")
         self.submit_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.submit_btn.setEnabled(False)
         self.submit_btn.clicked.connect(self.on_submit_clicked) # pylint: disable=no-member
-        grid_submit.addWidget(self.submit_btn, 2, 0, 2, 1)
+        grid_submit.addWidget(self.submit_btn, 1, 0, 1, 1)
         grid_submit.setRowStretch(0, 1)
-        grid_submit.setRowStretch(1, 1)
-        grid_submit.setRowStretch(2, 1)
-        grid_submit.setRowStretch(3, 1)
+        grid_submit.setRowStretch(1, 3)
         row1_grid.setColumnStretch(1, 1)
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
@@ -229,7 +249,7 @@ class MainWindow(QMainWindow):
         error_msg = f"{exc_type.__name__}: {exc_value}"
         self._on_stderr_written(error_msg)
         if self._original_stderr:
-            traceback.print_exception(
+            print_exception(
                 exc_type, exc_value, exc_traceback, file=self._original_stderr
             )
 
@@ -330,7 +350,7 @@ class MainWindow(QMainWindow):
                 ]
                 if valid_chars:
                     valid_chars_list = list(set(valid_chars))
-                    file_name = os.path.basename(file_path)
+                    file_name = basename(file_path)
                     index = combo_box.findText(file_name)
                     if index == -1:
                         combo_box.addItem(file_name, valid_chars_list)
@@ -461,15 +481,16 @@ class MainWindow(QMainWindow):
         """_run_startup_tasks function"""
         self.toast_manager.show_toast("起動処理を開始します...", duration=2000)
         QApplication.processEvents()
-        local_file = get_data_dir() / os.path.basename(FILE_PATH)
+        local_file = get_data_dir() / basename(FILE_PATH)
         sha_file = local_file.with_suffix(local_file.suffix + ".sha")
-        is_updated = False
+        update_result = UpdateResult(False)
         if not local_file.exists():
             self.toast_manager.show_toast("ローカルにファイルが存在しません \n GitHubから取得します", duration=3000)
             QApplication.processEvents()
-            is_updated = update_file(local_file, sha_file, force=True)
+            update_result = update_file(local_file, sha_file, force=True)
         else:
-            is_updated = update_file(local_file, sha_file)
+            update_result = update_file(local_file, sha_file)
+        is_updated = bool(update_result)
         try:
             self.searcher = CompatibilitySearcher(str(local_file))
         except (FileNotFoundError, ValueError, RuntimeError) as e:
@@ -480,6 +501,11 @@ class MainWindow(QMainWindow):
             return
         cache_file = _get_cache_file()
         settings = load_settings()
+        use_race_bonus = settings.get("use_race_bonus", False)
+        self.race_bonus_action.blockSignals(True)
+        self.race_bonus_action.setChecked(use_race_bonus)
+        self.race_bonus_action.blockSignals(False)
+        self.searcher.set_use_race_bonus(use_race_bonus)
         if is_updated or not cache_file.exists():
             self.toast_manager.show_toast("キャッシュを構築しています...", duration=2000)
             QApplication.processEvents()
@@ -487,11 +513,129 @@ class MainWindow(QMainWindow):
             self.searcher.load_matrix(str(cache_file))
         elif cache_file.exists():
             try:
-                self.searcher.load_matrix(str(cache_file))
+                if not self.searcher.load_matrix(str(cache_file)):
+                    self.toast_manager.show_toast("キャッシュ形式を更新しています...", duration=2000)
+                    QApplication.processEvents()
+                    self.searcher.build_and_save_matrix(str(cache_file))
+                    self.searcher.load_matrix(str(cache_file))
             except Exception as e: # pylint: disable=broad-exception-caught
                 self.toast_manager.show_toast(f"キャッシュの読み込み中にエラーが発生しました: {e}", duration=5000)
                 return
+
+        if update_result.updated_characters:
+            names = "、".join(update_result.updated_characters)
+            self.toast_manager.show_toast(
+                f"相性データが更新されました:\n{names}",
+                duration=4000
+            )
+
+        if update_result.added_characters:
+            self._show_new_characters_toast(
+                update_result.added_characters,
+                settings.get("last_exclude_path")
+            )
+
         self._finish_startup(settings)
+
+    def _show_new_characters_toast(self, added_characters: list, last_exclude_path: str):
+        """_show_new_characters_toast function"""
+        has_valid_exclude_file = bool(
+            last_exclude_path and P(last_exclude_path).exists()
+        )
+        actions = ["OK", "キャラクターを除外する"] if has_valid_exclude_file else ["OK"]
+        names = "、".join(added_characters)
+
+        def on_action(action: str):
+            """on_action function"""
+            if action == "キャラクターを除外する":
+                self._append_to_exclude_file(last_exclude_path, added_characters)
+
+        self.toast_manager.show_toast(
+            f"新キャラクターが追加されました:\n{names}",
+            duration=0,
+            actions=actions,
+            callback=on_action
+        )
+
+    def _append_to_exclude_file(self, file_path: str, characters: list):
+        """_append_to_exclude_file function"""
+        try:
+            p = P(file_path)
+            content = p.read_text(encoding="utf-8") if p.exists() else ""
+            existing_chars = {c.strip() for c in content.split(',') if c.strip()}
+            to_add = [c for c in characters if c not in existing_chars]
+
+            if not to_add:
+                self.toast_manager.show_toast("既に対象キャラクターは除外されています", duration=3000)
+                return
+
+            stripped = content.rstrip()
+            if not stripped:
+                new_content = ",\n".join(to_add) + "\n"
+            else:
+                sep = ",\n" if not stripped.endswith(",") else "\n"
+                new_content = stripped + sep + ",\n".join(to_add) + "\n"
+
+            p.write_text(new_content, encoding="utf-8")
+
+            if self.searcher and self.searcher.load_excluded_characters(str(p)):
+                save_settings({"last_exclude_path": self.searcher.last_exclude_file_path})
+                self._update_combo_boxes()
+                self._update_unload_action_state()
+                self._reset_all_combos()
+                self.toast_manager.show_toast(
+                    f"除外ファイルに追記しました: {len(to_add)}名",
+                    duration=3000
+                )
+        except Exception as e: # pylint: disable=broad-exception-caught
+            self.toast_manager.show_toast(f"追記中にエラーが発生しました: {e}", duration=4000)
+
+    def _on_race_bonus_toggled(self, checked: bool):
+        """_on_race_bonus_toggled function"""
+        if self.searcher:
+            self.searcher.set_use_race_bonus(checked)
+        save_settings({"use_race_bonus": checked})
+        msg = "共通レースボーナス(+3点/G1)を有効化しました" if checked else "共通レースボーナスを無効化しました"
+        self.toast_manager.show_toast(msg, duration=3000)
+
+    def _update_unload_action_state(self):
+        """_update_unload_action_state function"""
+        has_excluded = bool(self.searcher and len(self.searcher.excluded_chars) > 0)
+        self.unload_excl_action.setEnabled(has_excluded)
+        if not has_excluded:
+            self.unload_excl_action.setChecked(False)
+
+    def _on_reload_exclude_file(self):
+        """_on_reload_exclude_file function"""
+        if not self.searcher:
+            self.toast_manager.show_toast("初期化が完了していません", duration=3000)
+            return
+        file_path, _ = QFileDialog.getOpenFileName(
+            self, "除外ファイルを選択", "", "Text Files (*.txt);;All Files (*)",
+            options=QFileDialog.Option.DontUseNativeDialog
+        )
+        if file_path:
+            if self.searcher.load_excluded_characters(file_path):
+                save_settings({"last_exclude_path": self.searcher.last_exclude_file_path})
+                self._update_combo_boxes()
+                self._update_unload_action_state()
+                self.toast_manager.show_toast(
+                    f"除外ファイルを読み込みました: {len(self.searcher.excluded_chars)}人", duration=3000
+                )
+            else:
+                self.toast_manager.show_toast("除外ファイルの読み込みに失敗しました", duration=3000)
+        self._reset_all_combos()
+
+    def _on_unload_exclude_file(self):
+        """_on_unload_exclude_file function"""
+        if self.searcher:
+            self.searcher.excluded_chars.clear()
+            self.searcher.last_exclude_file_path = None
+            save_settings({"last_exclude_path": None})
+            self._update_combo_boxes()
+            self._update_unload_action_state()
+            self.toast_manager.show_toast("除外ファイルをアンロードしました", duration=3000)
+        self._reset_all_combos()
 
     def _on_expand_toggled(self, checked):
         """_on_expand_toggled function"""
@@ -539,6 +683,7 @@ class MainWindow(QMainWindow):
     def _finish_startup(self, settings):
         """_finish_startup function"""
         self._update_combo_boxes()
+        self._update_unload_action_state()
         last_exclude_path = settings.get("last_exclude_path")
         if last_exclude_path and P(last_exclude_path).exists():
             def handle_action(action):
@@ -547,8 +692,10 @@ class MainWindow(QMainWindow):
                     if self.searcher and self.searcher.load_excluded_characters(last_exclude_path):
                         save_settings({"last_exclude_path": self.searcher.last_exclude_file_path})
                         self._update_combo_boxes()
+                        self._update_unload_action_state()
                 else:
                     self._prompt_exclude_file()
+                self._reset_all_combos()
             self.toast_manager.show_toast(
                 f"前回使用した除外ファイルを読み込みますか？\n[{last_exclude_path}]",
                 duration=0,
@@ -571,8 +718,10 @@ class MainWindow(QMainWindow):
                     if self.searcher and self.searcher.load_excluded_characters(file_path):
                         save_settings({"last_exclude_path": self.searcher.last_exclude_file_path})
                         self._update_combo_boxes()
+                        self._update_unload_action_state()
                     else:
                         self.toast_manager.show_toast("除外ファイルの読み込みに失敗しました", duration=3000)
+            self._reset_all_combos()
         self.toast_manager.show_toast(
             "除外キャラクターファイル(TXT)を指定しますか？ (任意)",
             duration=0,

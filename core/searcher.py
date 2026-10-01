@@ -1,6 +1,5 @@
 """Compatibility calculation and tree puzzle search engine."""
 
-import sys
 import time
 from typing import List, Dict, Set, Optional, Tuple
 from re import search, DOTALL
@@ -8,13 +7,26 @@ from math import comb as nCr
 from itertools import combinations, product
 from heapq import heappush, heapreplace
 from pathlib import Path as P
-from bitarray import bitarray
-from bitarray.util import int2ba, ba2int
+from zlib import compress, decompress
 
-if sys.version_info >= (3, 14):
-    from compression.zstd import compress, decompress
-else:
-    from pyzstd import compress, decompress
+from core.race_data import RaceDatabase
+
+def parse_chara_data(content: str) -> Dict[str, Set[str]]:
+    """Source.kt のテキストからキャラクター名と相性要素セットの辞書を抽出する"""
+    chara_match = search(r'const val chara: String = """(.*?)"""', content, DOTALL)
+    if not chara_match:
+        return {}
+    chara_lines = chara_match.group(1).strip().split('\n')
+    data: Dict[str, Set[str]] = {}
+    for line in chara_lines:
+        line = line.strip()
+        if not line or ':' not in line:
+            continue
+        name, elements_str = line.split(':', 1)
+        name = name.strip()
+        elements = {elem.strip() for elem in elements_str.split(',') if elem.strip()}
+        data[name] = elements
+    return data
 
 class CompatibilitySearcher:
     """CompatibilitySearcher Class"""
@@ -29,11 +41,28 @@ class CompatibilitySearcher:
         self._load_data_from_source()
         self.excluded_chars: Set[str] = set()
         self.last_exclude_file_path: Optional[str] = None
-        self.ba_2d = None
-        self.ba_3d = None
+        self.b_2d: Optional[bytes] = None
+        self.b_3d: Optional[bytes] = None
         self.char_to_index = {}
         self.has_matrix_cache = False
         self._score_cache = {}
+        self.use_race_bonus = False
+        self._race_bonus_cache: Dict[Tuple[str, str], int] = {}
+
+    def set_use_race_bonus(self, enabled: bool):
+        """set_use_race_bonus function"""
+        self.use_race_bonus = enabled
+
+    def _get_race_bonus(self, c1: str, c2: str) -> int:
+        """_get_race_bonus function"""
+        if not self.use_race_bonus:
+            return 0
+        key = (c1, c2) if c1 <= c2 else (c2, c1)
+        if key in self._race_bonus_cache:
+            return self._race_bonus_cache[key]
+        bonus = RaceDatabase.get_bonus_score(c1, c2)
+        self._race_bonus_cache[key] = bonus
+        return bonus
 
     def _get_2d_idx(self, num_chars: int, i: int, j: int) -> int:
         """_get_2d_idx function"""
@@ -53,18 +82,10 @@ class CompatibilitySearcher:
                 content = f.read()
             self.character_data.clear()
             self.element_scores.clear()
-            chara_match = search(r'const val chara: String = """(.*?)"""', content, DOTALL)
-            if not chara_match:
+            chara_data = parse_chara_data(content)
+            if not chara_data:
                 raise ValueError("ソースファイル内に 'const val chara' の定義が見つかりません。")
-            chara_lines = chara_match.group(1).strip().split('\n')
-            for line in chara_lines:
-                line = line.strip()
-                if not line or ':' not in line:
-                    continue
-                name, elements_str = line.split(':', 1)
-                name = name.strip()
-                elements = {elem.strip() for elem in elements_str.split(',') if elem.strip()}
-                self.character_data[name] = elements
+            self.character_data = chara_data
             self.characters = list(self.character_data.keys())
             print(f"キャラクターデータ読み込み: {len(self.characters)}キャラクター")
             relation_match = search(r'const val relation: String = """(.*?)"""', content, DOTALL)
@@ -110,18 +131,18 @@ class CompatibilitySearcher:
 
     def build_and_save_matrix(self, cache_path: str):
         """build_and_save_matrix function"""
-        ba_2d = bitarray()
-        ba_3d = bitarray()
+        b_2d = bytearray()
+        b_3d = bytearray()
         for c1, c2 in combinations(self.characters, 2):
             score = self._calc_score_from_mask(self.character_masks[c1] & self.character_masks[c2])
-            ba_2d.extend(int2ba(score, length=8))
+            b_2d.append(score)
         for c1, c2, c3 in combinations(self.characters, 3):
             score = self._calc_score_from_mask(
                 self.character_masks[c1] & self.character_masks[c2] & self.character_masks[c3]
             )
-            ba_3d.extend(int2ba(score, length=8))
-        full_ba = ba_2d + ba_3d
-        compressed_data = compress(full_ba.tobytes())
+            b_3d.append(score)
+        full_bytes = bytes(b_2d + b_3d)
+        compressed_data = compress(full_bytes)
         with open(cache_path, 'wb') as file:
             file.write(compressed_data)
         print("キャッシュの保存が完了しました")
@@ -132,15 +153,13 @@ class CompatibilitySearcher:
             with open(cache_path, 'rb') as file:
                 compressed_data = file.read()
             decompressed_data = decompress(compressed_data)
-            full_ba = bitarray()
-            full_ba.frombytes(decompressed_data)
             num_chars = len(self.characters)
             num_2d = nCr(num_chars, 2)
-            expected_bits = (num_2d + nCr(num_chars, 3)) * 8
-            if len(full_ba) < expected_bits:
+            expected_bytes = num_2d + nCr(num_chars, 3)
+            if len(decompressed_data) < expected_bytes:
                 return False
-            self.ba_2d = full_ba[:num_2d * 8]
-            self.ba_3d = full_ba[num_2d * 8:]
+            self.b_2d = decompressed_data[:num_2d]
+            self.b_3d = decompressed_data[num_2d:]
             self.char_to_index = {c: i for i, c in enumerate(self.characters)}
             self.has_matrix_cache = True
             print("キャッシュを読み込みました")
@@ -195,10 +214,10 @@ class CompatibilitySearcher:
         num_chars = len(self.characters)
         if n_chars == 2:
             idx = self._get_2d_idx(num_chars, indices[0], indices[1])
-            return ba2int(self.ba_2d[idx * 8 : (idx + 1) * 8])
+            return self.b_2d[idx]
         if n_chars == 3:
             idx = self._get_3d_idx(num_chars, indices[0], indices[1], indices[2])
-            return ba2int(self.ba_3d[idx * 8 : (idx + 1) * 8])
+            return self.b_3d[idx]
         return fallback_score()
 
     def _calc_score_from_mask(self, mask: int) -> int:
@@ -226,8 +245,8 @@ class CompatibilitySearcher:
         """_get_branch_candidates function"""
         candidates = []
         if fixed_g1 and fixed_g2:
-            s1 = self._common_elements_score([v1, vp, fixed_g1])
-            s2 = self._common_elements_score([v1, vp, fixed_g2])
+            s1 = self._common_elements_score([v1, vp, fixed_g1]) + self._get_race_bonus(vp, fixed_g1)
+            s2 = self._common_elements_score([v1, vp, fixed_g2]) + self._get_race_bonus(vp, fixed_g2)
             total = s1 + s2
             return total, [(min(fixed_g1, fixed_g2), max(fixed_g1, fixed_g2), total)]
         if fixed_g1 or fixed_g2:
@@ -236,11 +255,11 @@ class CompatibilitySearcher:
                 return 0, []
             domain_g = domain_g2 if fixed_g1 else domain_g1
             possible_g = [g for g in domain_g if g not in (v1, vp)]
-            s1 = self._common_elements_score([v1, vp, fixed_g])
+            s1 = self._common_elements_score([v1, vp, fixed_g]) + self._get_race_bonus(vp, fixed_g)
             for g in possible_g:
                 if g == fixed_g:
                     continue
-                s2 = self._common_elements_score([v1, vp, g])
+                s2 = self._common_elements_score([v1, vp, g]) + self._get_race_bonus(vp, g)
                 candidates.append((min(fixed_g, g), max(fixed_g, g), s1 + s2))
             sorted_candidates = sorted(candidates, key=lambda x: x[2], reverse=True)
             max_score = sorted_candidates[0][2] if sorted_candidates else 0
@@ -252,17 +271,18 @@ class CompatibilitySearcher:
             single_scores = []
             for g in possible_g1:
                 mask = base_mask & self.character_masks.get(g, 0)
-                single_scores.append((self._calc_score_from_mask(mask), g))
+                score = self._calc_score_from_mask(mask) + self._get_race_bonus(vp, g)
+                single_scores.append((score, g))
             single_scores.sort(key=lambda x: x[0], reverse=True)
             for (s1, g1), (s2, g2) in combinations(single_scores, 2):
                 candidates.append((min(g1, g2), max(g1, g2), s1 + s2))
         else:
             g1_scores = [
-                (self._calc_score_from_mask(base_mask & self.character_masks.get(g, 0)), g)
+                (self._calc_score_from_mask(base_mask & self.character_masks.get(g, 0)) + self._get_race_bonus(vp, g), g)
                 for g in possible_g1
             ]
             g2_scores = [
-                (self._calc_score_from_mask(base_mask & self.character_masks.get(g, 0)), g)
+                (self._calc_score_from_mask(base_mask & self.character_masks.get(g, 0)) + self._get_race_bonus(vp, g), g)
                 for g in possible_g2
             ]
             for (s1, g1), (s2, g2) in product(g1_scores, g2_scores):
@@ -285,9 +305,21 @@ class CompatibilitySearcher:
         max_results: int = 10,
         time_limit: int = 120,
         max_per_parent: Optional[int] = None,
-        domain_nodes: Optional[Dict[int, List[str]]] = None
+        domain_nodes: Optional[Dict[int, List[str]]] = None,
+        use_race_bonus: Optional[bool] = None
     ) -> List[Dict]:
         """solve_tree_puzzle function"""
+        if use_race_bonus is not None:
+            orig_use_race_bonus = self.use_race_bonus
+            self.use_race_bonus = use_race_bonus
+            try:
+                return self.solve_tree_puzzle(
+                    fixed_nodes, allow_duplicates, max_results,
+                    time_limit, max_per_parent, domain_nodes
+                )
+            finally:
+                self.use_race_bonus = orig_use_race_bonus
+
         if domain_nodes is None:
             domain_nodes = {}
         start_time = time.time()
@@ -333,6 +365,8 @@ class CompatibilitySearcher:
             if is_symmetric_search and v2 > v3:
                 continue
             base = v1_pair_cache[v2] + v1_pair_cache[v3] + self._common_elements_score([v2, v3])
+            if self.use_race_bonus:
+                base += self._get_race_bonus(v2, v3)
             ub = base + left_branch_info[v2][0] + right_branch_info[v3][0]
             parent_pairs.append((ub, base, v2, v3))
         parent_pairs.sort(key=lambda x: x[0], reverse=True)
@@ -396,12 +430,16 @@ class CompatibilitySearcher:
         partial_nodes: Dict[int, str],
         allow_duplicates: bool,
         domain_nodes: Optional[Dict[int, List[str]]] = None,
+        use_race_bonus: Optional[bool] = None,
         **kwargs
     ) -> List[Dict]:
         """search_puzzle_path function"""
         fixed = {1: root_character}
         fixed.update(partial_nodes)
-        return self.solve_tree_puzzle(fixed, allow_duplicates, domain_nodes=domain_nodes, **kwargs)
+        return self.solve_tree_puzzle(
+            fixed, allow_duplicates, domain_nodes=domain_nodes,
+            use_race_bonus=use_race_bonus, **kwargs
+        )
 
     def create_default_exclusion_file(self):
         """create_default_exclusion_file function"""

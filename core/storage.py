@@ -4,11 +4,15 @@ import os
 import json
 import time
 from pathlib import Path as P
-from requests import get
+import urllib.request
+import urllib.parse
+
+from typing import List, Dict, Set, Optional
 
 from core.constants import (
     APP_NAME, OWNER, REPO, BRANCH, FILE_PATH, IS_OFFLINE
 )
+from core.searcher import parse_chara_data
 
 def get_data_dir() -> P:
     """get_data_dir function"""
@@ -68,32 +72,83 @@ def _record_update_timestamp():
         hist = hist[-1:]
     _save_history(hist)
 
-def update_file(local_file: P, sha_file: P, force: bool = False) -> bool:
+class UpdateResult:
+    """アップデート結果とキャラクター差分メタデータ"""
+    def __init__(
+        self,
+        is_updated: bool = False,
+        added_characters: Optional[List[str]] = None,
+        updated_characters: Optional[List[str]] = None
+    ):
+        self.is_updated = is_updated
+        self.added_characters = added_characters or []
+        self.updated_characters = updated_characters or []
+
+    def __bool__(self) -> bool:
+        return self.is_updated
+
+def update_file(local_file: P, sha_file: P, force: bool = False) -> UpdateResult:
     """update_file function"""
     if IS_OFFLINE:
         print("スキップ : オフラインモードのため")
-        return False
+        return UpdateResult(False)
     if not force and _is_rate_limited():
         print("スキップ : 前回チェックから3分経過していないため")
-        return False
+        return UpdateResult(False)
     try:
-        url = f"https://api.github.com/repos/{OWNER}/{REPO}/commits"
-        params = {"path": FILE_PATH, "per_page": 1, "sha": BRANCH}
-        r = get(url, params=params, timeout=(3, 5))
-        r.raise_for_status()
+        api_url = f"https://api.github.com/repos/{OWNER}/{REPO}/commits"
+        query_params = urllib.parse.urlencode({"path": FILE_PATH, "per_page": 1, "sha": BRANCH})
+        req = urllib.request.Request(
+            f"{api_url}?{query_params}",
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"}
+        )
+        with urllib.request.urlopen(req, timeout=5) as response:
+            commits = json.loads(response.read().decode("utf-8"))
         _record_update_timestamp()
-        latest_sha = r.json()[0]["sha"]
+        latest_sha = commits[0]["sha"]
         local_sha = sha_file.read_text().strip() if sha_file.exists() else None
         if local_sha != latest_sha:
             print("更新あり → ダウンロードします")
+            old_chara_data: Dict[str, Set[str]] = {}
+            is_existing_file = local_file.exists()
+            if is_existing_file:
+                try:
+                    old_content = local_file.read_text(encoding="utf-8")
+                    old_chara_data = parse_chara_data(old_content)
+                except Exception as e: # pylint: disable=broad-exception-caught
+                    print(f"旧データの解析に失敗しました: {e}")
+
             raw_url = f"https://raw.githubusercontent.com/{OWNER}/{REPO}/{BRANCH}/{FILE_PATH}"
-            data = get(raw_url, timeout=(3, 10)).text
+            req_raw = urllib.request.Request(
+                raw_url,
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"}
+            )
+            with urllib.request.urlopen(req_raw, timeout=10) as response:
+                data = response.read().decode("utf-8")
             local_file.parent.mkdir(parents=True, exist_ok=True)
             local_file.write_text(data, encoding="utf-8")
             sha_file.write_text(latest_sha)
-            return True
+
+            new_chara_data = parse_chara_data(data)
+            added_characters: List[str] = []
+            updated_characters: List[str] = []
+
+            if is_existing_file and old_chara_data:
+                added_characters = [
+                    c for c in new_chara_data if c not in old_chara_data
+                ]
+                updated_characters = [
+                    c for c in new_chara_data
+                    if c in old_chara_data and new_chara_data[c] != old_chara_data[c]
+                ]
+
+            return UpdateResult(
+                is_updated=True,
+                added_characters=added_characters,
+                updated_characters=updated_characters
+            )
         print("更新なし")
-        return False
+        return UpdateResult(False)
     except Exception as e: # pylint: disable=broad-exception-caught
         print(f"更新チェック中にエラーが発生しました: {e}")
-        return False
+        return UpdateResult(False)
