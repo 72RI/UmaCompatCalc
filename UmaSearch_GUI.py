@@ -18,8 +18,9 @@
   - 親祖に同じウマ娘を入れることを容認する場合、"親祖の重複を許可"のチェックボックスを"はい"に切り替えて探索してください。
   - 同じ親ペアで祖の組み合わせが違うものを容認する場合、"同一の親ペア数"の数値欄を増やしてください。上限は下記の探索結果出力数によって変動します。
   - 探索結果出力数を増やしたい場合、"探索拡張"のチェックボックスを入れて、数値欄を増やしてください。上限は100に制限しています。
-  - 所持していないウマ娘や意図的に探索処理から除外したいウマ娘を除外キャラクターファイル(.txt)としてインポートすることで探索に制限をかけることができます。ファイル内容はウマ娘名のカンマ区切りで記載します。"除外ファイルの新規作成"ボタンで実行パスにtxtファイルを生成します。デフォルトとして使用してください。
-  - 「親祖の特定の場所に、ある適性(長距離orマイルor芝orダートetc.)のウマ娘を指定して探索したい」→できます。各親祖ボックスの横にあるファイル選択ボタンから、除外ファイルと同様に、任意のウマ娘名をカンマ区切りで入力したファイルを個別に指定してください。そのボックスはそのファイル内のウマ娘に制限された状態で探索されます。
+  - メニューバーの「オプション」から「G1レースボーナス編集画面」および「キャラクタープロファイル編集画面」へ内部フレームを切り替えることができます。
+  - 所持していないウマ娘や探索から除外したいウマ娘は、プロファイル編集画面でチェックボックスにより定義し、「除外プロファイルの選択・切替」から個別にリロードして適用できます。
+  - 各親祖ボックスの横にあるリスト選択ボタンから、定義済みプロファイルの個別ロード、または一回限りのキャラクターリストをチェックボックスで選択して探索候補を絞り込むことができます。
   - 「子と祖のような関係に同じウマ娘を入れたい」→できません。ここでは相性0になる組み合わせは探索ボタンを無効化する処理を行っています。
 
 """
@@ -38,6 +39,8 @@ from core.puzzle import PuzzleStructure
 from core.storage import (
     get_data_dir, load_settings, save_settings, update_file, UpdateResult
 )
+from core.race_data import RaceDatabase, load_race_schedule, save_race_data_to_file
+from core.profile_data import ProfileDatabase, ProfileManager, save_profiles_to_code_file
 from core.searcher import CompatibilitySearcher, parse_chara_data
 from gui.theme import THEME_PALETTE, get_global_stylesheet
 from gui.layout import AnimatedFlowLayout
@@ -45,6 +48,9 @@ from gui.widgets import ResultGridWidget, ClickableBox, LightboxOverlay
 from gui.toast import ToastNotification, ToastManager
 from gui.worker import SearchWorker
 from gui.stream import EmittingStream
+from gui.character_check_grid import CharacterCheckGridWidget
+from gui.g1_editor_page import G1RaceEditorPage
+from gui.profile_editor_page import ProfileEditorPage, SlotSelectorDialog
 from gui.main_window import MainWindow
 
 __all__ = [
@@ -52,6 +58,8 @@ __all__ = [
     "OWNER", "REPO", "BRANCH", "FILE_PATH", "APP_NAME",
     "PuzzleStructure",
     "get_data_dir", "load_settings", "save_settings", "update_file", "UpdateResult",
+    "RaceDatabase", "load_race_schedule", "save_race_data_to_file",
+    "ProfileDatabase", "ProfileManager", "save_profiles_to_code_file",
     "CompatibilitySearcher", "parse_chara_data",
     "THEME_PALETTE", "get_global_stylesheet",
     "AnimatedFlowLayout",
@@ -59,6 +67,9 @@ __all__ = [
     "ToastNotification", "ToastManager",
     "SearchWorker",
     "EmittingStream",
+    "CharacterCheckGridWidget",
+    "G1RaceEditorPage",
+    "ProfileEditorPage", "SlotSelectorDialog",
     "MainWindow",
 ]
 

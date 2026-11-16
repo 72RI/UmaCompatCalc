@@ -2,16 +2,15 @@
 
 import sys
 from os.path import basename
-from pathlib import Path as P
-from typing import List, Dict
+from typing import List, Dict, Optional
 from traceback import print_exception
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QGridLayout, QScrollArea,
-    QPushButton, QSizePolicy, QLabel, QHBoxLayout, QComboBox,
-    QFileDialog, QStyle, QSpinBox, QCheckBox, QAbstractSpinBox
+    QPushButton, QSizePolicy, QLabel, QHBoxLayout, QVBoxLayout, QComboBox,
+    QStyle, QSpinBox, QCheckBox, QAbstractSpinBox, QStackedWidget
 )
 
 from core.constants import FILE_PATH
@@ -21,19 +20,28 @@ from core.storage import (
     UpdateResult
 )
 from core.searcher import CompatibilitySearcher
+from core.profile_data import ProfileManager
 from gui.theme import get_global_stylesheet
 from gui.layout import AnimatedFlowLayout
 from gui.widgets import ClickableBox, LightboxOverlay
 from gui.toast import ToastManager
 from gui.stream import EmittingStream
 from gui.worker import SearchWorker
+from gui.g1_editor_page import G1RaceEditorPage
+from gui.profile_editor_page import ProfileEditorPage, SlotSelectorDialog
+
 
 class MainWindow(QMainWindow):
     """MainWindow Class"""
+
+    PAGE_SEARCH = 0
+    PAGE_G1_EDITOR = 1
+    PAGE_PROFILE_EDITOR = 2
+
     def __init__(self):
         """__init__ function"""
         super().__init__()
-        self.setMinimumSize(800, 600)
+        self.setMinimumSize(820, 620)
         self.setWindowTitle("UmaSearch GUI版")
         self.apply_theme()
         QApplication.styleHints().colorSchemeChanged.connect(self.apply_theme)
@@ -42,39 +50,129 @@ class MainWindow(QMainWindow):
         self._startup_toast_shown = False
         self._search_thread = None
         self._is_processing = False
-        self.searcher = None
+        self.searcher: Optional[CompatibilitySearcher] = None
+        self.profile_manager = ProfileManager()
         self._expand_warned = False
 
+        self._init_menu_bar()
+        self._init_central_widgets()
+
+        self.lightbox = LightboxOverlay(self)
+        self.toast_manager = ToastManager(self)
+
+        self._toast_timer = QTimer(self)
+        self._toast_timer.setSingleShot(True)
+        self._toast_timer.timeout.connect(self._show_clamped_toast)
+        self._last_clamped_max = None
+
+        self._original_stdout = sys.stdout
+        self._original_stderr = sys.stderr
+        self.stdout_stream = EmittingStream(self)
+        self.stdout_stream.textWritten.connect(self._on_stdout_written)
+        sys.stdout = self.stdout_stream
+        self.stderr_stream = EmittingStream(self)
+        self.stderr_stream.textWritten.connect(self._on_stderr_written)
+        sys.stderr = self.stderr_stream
+        sys.excepthook = self.handle_exception
+
+    def _init_menu_bar(self):
+        """メニューバーの構築"""
         menu_bar = self.menuBar()
-
         options_menu = menu_bar.addMenu("オプション")
-        self.reload_excl_action = QAction("除外ファイルのリロード", self)
-        self.reload_excl_action.triggered.connect(self._on_reload_exclude_file)
-        options_menu.addAction(self.reload_excl_action)
 
-        self.unload_excl_action = QAction("アンロード", self)
-        self.unload_excl_action.setCheckable(True)
-        self.unload_excl_action.setChecked(False)
-        self.unload_excl_action.setEnabled(False)
-        self.unload_excl_action.triggered.connect(self._on_unload_exclude_file)
-        options_menu.addAction(self.unload_excl_action)
+        # 1. 画面切替（QStackedWidget 内部フレーム切替）
+        self.page_action_group = QActionGroup(self)
+        self.page_action_group.setExclusive(True)
 
-        self.create_excl_action = QAction("除外ファイルの新規作成", self)
-        self.create_excl_action.triggered.connect(self.create_default_exclusion_file)
-        options_menu.addAction(self.create_excl_action)
+        self.show_search_action = QAction("継承探索画面を表示", self)
+        self.show_search_action.setCheckable(True)
+        self.show_search_action.setChecked(True)
+        self.show_search_action.setShortcut(QKeySequence("Ctrl+Shift+1"))
+        self.show_search_action.triggered.connect(lambda: self.switch_page(self.PAGE_SEARCH))
+        self.page_action_group.addAction(self.show_search_action)
+        options_menu.addAction(self.show_search_action)
+
+        self.show_g1_editor_action = QAction("G1レースボーナス編集画面を開く", self)
+        self.show_g1_editor_action.setCheckable(True)
+        self.show_g1_editor_action.setShortcut(QKeySequence("Ctrl+Shift+2"))
+        self.show_g1_editor_action.triggered.connect(lambda: self.switch_page(self.PAGE_G1_EDITOR))
+        self.page_action_group.addAction(self.show_g1_editor_action)
+        options_menu.addAction(self.show_g1_editor_action)
+
+        self.show_profile_editor_action = QAction("キャラクタープロファイル編集画面を開く", self)
+        self.show_profile_editor_action.setCheckable(True)
+        self.show_profile_editor_action.setShortcut(QKeySequence("Ctrl+Shift+3"))
+        self.show_profile_editor_action.triggered.connect(
+            lambda: self.switch_page(self.PAGE_PROFILE_EDITOR)
+        )
+        self.page_action_group.addAction(self.show_profile_editor_action)
+        options_menu.addAction(self.show_profile_editor_action)
 
         options_menu.addSeparator()
 
+        # 2. プロファイルによるグローバル除外管理
+        self.exclude_profile_menu = options_menu.addMenu("除外プロファイルの選択・切替")
+
+        self.reload_excl_action = QAction("現在の除外プロファイルをリロード", self)
+        self.reload_excl_action.triggered.connect(self._on_reload_exclude_profile)
+        options_menu.addAction(self.reload_excl_action)
+
+        self.unload_excl_action = QAction("除外プロファイルのアンロード", self)
+        self.unload_excl_action.setEnabled(False)
+        self.unload_excl_action.triggered.connect(self._on_unload_exclude_profile)
+        options_menu.addAction(self.unload_excl_action)
+
+        options_menu.addSeparator()
+
+        # 3. 共通レースボーナス設定
         self.race_bonus_action = QAction("共通レースボーナス(+3点/G1)を考慮する", self)
         self.race_bonus_action.setCheckable(True)
         self.race_bonus_action.toggled.connect(self._on_race_bonus_toggled)
         options_menu.addAction(self.race_bonus_action)
 
+    def _init_central_widgets(self):
+        """QStackedWidget と各内部フレームページの構築"""
         central_widget = QWidget()
         central_widget.setObjectName("CentralWidget")
         self.setCentralWidget(central_widget)
-        outer_grid = QGridLayout(central_widget)
-        outer_grid.setContentsMargins(10, 10, 10, 10)
+
+        central_layout = QVBoxLayout(central_widget)
+        central_layout.setContentsMargins(10, 10, 10, 10)
+        central_layout.setSpacing(0)
+
+        self.stacked_widget = QStackedWidget(central_widget)
+        central_layout.addWidget(self.stacked_widget)
+
+        # Page 0: 継承探索画面
+        self.search_page = QWidget()
+        self._init_search_page_ui(self.search_page)
+        self.stacked_widget.addWidget(self.search_page)
+
+        # Page 1: G1レースボーナス編集画面
+        self.g1_editor_page = G1RaceEditorPage(parent=self.stacked_widget)
+        self.g1_editor_page.backRequested.connect(lambda: self.switch_page(self.PAGE_SEARCH))
+        self.g1_editor_page.toastRequested.connect(
+            lambda msg, dur: self.toast_manager.show_toast(msg, duration=dur)
+        )
+        self.stacked_widget.addWidget(self.g1_editor_page)
+
+        # Page 2: キャラクタープロファイル編集画面
+        self.profile_editor_page = ProfileEditorPage(
+            profile_manager=self.profile_manager,
+            parent=self.stacked_widget
+        )
+        self.profile_editor_page.backRequested.connect(lambda: self.switch_page(self.PAGE_SEARCH))
+        self.profile_editor_page.toastRequested.connect(
+            lambda msg, dur: self.toast_manager.show_toast(msg, duration=dur)
+        )
+        self.stacked_widget.addWidget(self.profile_editor_page)
+
+        self.stacked_widget.currentChanged.connect(self._on_page_changed)
+
+    def _init_search_page_ui(self, page_widget: QWidget):
+        """Page 0: 継承探索画面のUI構築"""
+        outer_grid = QGridLayout(page_widget)
+        outer_grid.setContentsMargins(0, 0, 0, 0)
         row1_container = QWidget()
         row1_container.setFixedHeight(120)
         outer_grid.addWidget(row1_container, 0, 0)
@@ -113,9 +211,16 @@ class MainWindow(QMainWindow):
                 cell_layout.addWidget(combo)
                 if (row, col) != (0, 0):
                     ref_btn = QPushButton()
-                    ref_btn.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon))
+                    ref_btn.setIcon(
+                        self.style().standardIcon(QStyle.StandardPixmap.SP_FileDialogListView)
+                    )
+                    ref_btn.setToolTip(
+                        "プロファイルまたはチェックボックスから候補ウマ娘リストを指定します"
+                    )
                     ref_btn.setFixedSize(24, 24)
-                    ref_btn.clicked.connect(lambda chk=False, c=combo: self.open_file_dialog(c)) # pylint: disable=no-member
+                    ref_btn.clicked.connect(
+                        lambda chk=False, c=combo, r=row, cl=col: self.open_slot_selector_dialog(c, r, cl)
+                    ) # pylint: disable=no-member
                     cell_layout.addWidget(ref_btn)
                 grid_4x3.addWidget(cell_widget, row, col)
         toggle_container = QWidget()
@@ -208,23 +313,130 @@ class MainWindow(QMainWindow):
             self.flow_container, margin=0, h_spacing=10, v_spacing=10
         )
         self.scroll_area.setWidget(self.flow_container)
-        self.lightbox = LightboxOverlay(self)
-        self.toast_manager = ToastManager(self)
 
-        self._toast_timer = QTimer(self)
-        self._toast_timer.setSingleShot(True)
-        self._toast_timer.timeout.connect(self._show_clamped_toast)
-        self._last_clamped_max = None
+    def switch_page(self, page_index: int):
+        """QStackedWidget の表示ページを切り替える"""
+        if not self.searcher and page_index != self.PAGE_SEARCH:
+            self.toast_manager.show_toast("初期化が完了していません", duration=3000)
+            self.show_search_action.setChecked(True)
+            return
+        self.stacked_widget.setCurrentIndex(page_index)
 
-        self._original_stdout = sys.stdout
-        self._original_stderr = sys.stderr
-        self.stdout_stream = EmittingStream(self)
-        self.stdout_stream.textWritten.connect(self._on_stdout_written)
-        sys.stdout = self.stdout_stream
-        self.stderr_stream = EmittingStream(self)
-        self.stderr_stream.textWritten.connect(self._on_stderr_written)
-        sys.stderr = self.stderr_stream
-        sys.excepthook = self.handle_exception
+    def _on_page_changed(self, page_index: int):
+        """
+        QStackedWidget のフレーム切替時に発火。
+        - 探索画面へ戻った際は最新レースデータ・プロファイルを1回だけ強制リロードする。
+        - 各編集画面へ遷移した際は対象画面のデータを最新化する。
+        """
+        if page_index == self.PAGE_SEARCH:
+            self.show_search_action.setChecked(True)
+            self.setWindowTitle("UmaSearch GUI版")
+            if self.searcher:
+                self._reload_all_into_search_page()
+        elif page_index == self.PAGE_G1_EDITOR:
+            self.show_g1_editor_action.setChecked(True)
+            self.setWindowTitle("UmaSearch GUI版 - G1レースボーナス編集")
+            chars = self.searcher.characters if self.searcher else []
+            self.g1_editor_page.refresh_data(chars)
+        elif page_index == self.PAGE_PROFILE_EDITOR:
+            self.show_profile_editor_action.setChecked(True)
+            self.setWindowTitle("UmaSearch GUI版 - キャラクタープロファイル管理")
+            chars = self.searcher.characters if self.searcher else []
+            self.profile_editor_page.refresh_data(chars)
+
+    def _reload_all_into_search_page(self):
+        """
+        G1レース定義およびプロファイル定義を強制リロードして探索画面に一括反映する。
+        """
+        if not self.searcher:
+            return
+        self.searcher.reload_race_data()
+        self.profile_manager.reload()
+        self._apply_active_profile_to_searcher(show_toast=False)
+        self._rebuild_exclude_profile_menu()
+        self._update_combo_boxes()
+        self._update_unload_action_state()
+
+    def _rebuild_exclude_profile_menu(self):
+        """メニューバーの「除外プロファイルの選択・切替」サブメニューを再構築する"""
+        self.exclude_profile_menu.clear()
+        prof_names = self.profile_manager.get_profile_names()
+        active_name = self.profile_manager.active_exclude_profile
+
+        group = QActionGroup(self.exclude_profile_menu)
+        group.setExclusive(True)
+
+        for name in prof_names:
+            chars = self.profile_manager.get_profile(name)
+            action = QAction(f"{name} ({len(chars)}人)", self.exclude_profile_menu)
+            action.setCheckable(True)
+            action.setChecked(name == active_name)
+            action.triggered.connect(
+                lambda checked=False, n=name: self._on_select_exclude_profile(n)
+            )
+            group.addAction(action)
+            self.exclude_profile_menu.addAction(action)
+
+        self.exclude_profile_menu.addSeparator()
+        manage_action = QAction("プロファイル編集画面を開く...", self.exclude_profile_menu)
+        manage_action.triggered.connect(lambda: self.switch_page(self.PAGE_PROFILE_EDITOR))
+        self.exclude_profile_menu.addAction(manage_action)
+
+    def _apply_active_profile_to_searcher(self, show_toast: bool = True):
+        """ProfileManager の active_exclude_profile を Searcher に反映する"""
+        if not self.searcher:
+            return
+        active_name = self.profile_manager.active_exclude_profile
+        if active_name:
+            chars = self.profile_manager.get_profile(active_name)
+            self.searcher.set_excluded_characters(chars, profile_name=active_name)
+            if show_toast:
+                self.toast_manager.show_toast(
+                    f"除外プロファイル「{active_name}」を適用しました ({len(self.searcher.excluded_chars)}人除外)",
+                    duration=3000
+                )
+        else:
+            self.searcher.clear_excluded_characters()
+
+    def _on_select_exclude_profile(self, profile_name: str):
+        """メニューから除外プロファイルが選択されたとき"""
+        if not self.searcher:
+            self.toast_manager.show_toast("初期化が完了していません", duration=3000)
+            return
+        self.profile_manager.reload()
+        self.profile_manager.set_active_exclude_profile(profile_name)
+        self._apply_active_profile_to_searcher(show_toast=True)
+        self._rebuild_exclude_profile_menu()
+        self._update_combo_boxes()
+        self._update_unload_action_state()
+
+    def _on_reload_exclude_profile(self):
+        """現在の除外プロファイルをリロードする"""
+        if not self.searcher:
+            self.toast_manager.show_toast("初期化が完了していません", duration=3000)
+            return
+        self.profile_manager.reload()
+        active_name = self.profile_manager.active_exclude_profile
+        if not active_name:
+            names = self.profile_manager.get_profile_names()
+            if names:
+                active_name = names[0]
+                self.profile_manager.set_active_exclude_profile(active_name)
+
+        self._apply_active_profile_to_searcher(show_toast=True)
+        self._rebuild_exclude_profile_menu()
+        self._update_combo_boxes()
+        self._update_unload_action_state()
+
+    def _on_unload_exclude_profile(self):
+        """除外プロファイルをアンロードする"""
+        if self.searcher:
+            self.profile_manager.set_active_exclude_profile(None)
+            self.searcher.clear_excluded_characters()
+            self._rebuild_exclude_profile_menu()
+            self._update_combo_boxes()
+            self._update_unload_action_state()
+            self.toast_manager.show_toast("除外プロファイルをアンロードしました", duration=3000)
 
     def showEvent(self, event):
         """showEvent function"""
@@ -328,43 +540,64 @@ class MainWindow(QMainWindow):
             return
         self.submit_btn.setEnabled(True)
 
-    def open_file_dialog(self, combo_box):
-        """open_file_dialog function"""
-        file_path, _ = QFileDialog.getOpenFileName(
-            self, "ファイルを選択", "", "Text Files (*.txt);;All Files (*)",
-            options=QFileDialog.Option.DontUseNativeDialog
+    def open_slot_selector_dialog(self, combo_box: QComboBox, row: int, col: int):
+        """
+        親・祖父母スロットの候補選択ダイアログを開く（従来のファイル選択ダイアログを置換）。
+        """
+        if not self.searcher:
+            self.toast_manager.show_toast("初期化が完了していません", duration=3000)
+            return
+
+        self.profile_manager.reload()
+        available_chars = self.searcher.get_available_characters()
+        slot_names = {
+            (0, 1): "親1",
+            (2, 1): "親2",
+            (0, 2): "祖1 (親1側)",
+            (1, 2): "祖2 (親1側)",
+            (2, 2): "祖3 (親2側)",
+            (3, 2): "祖4 (親2側)",
+        }
+        slot_label = slot_names.get((row, col), f"スロット({row},{col})")
+
+        current_data = combo_box.currentData()
+        initial_selected = current_data if isinstance(current_data, list) else None
+
+        dlg = SlotSelectorDialog(
+            slot_label=slot_label,
+            profile_manager=self.profile_manager,
+            available_characters=available_chars,
+            all_characters=self.searcher.characters,
+            initial_selected=initial_selected,
+            parent=self
         )
-        if file_path:
-            if not self.searcher:
-                self.toast_manager.show_toast("初期化が完了していません", duration=3000)
-                return
-            try:
-                with open(file_path, 'r', encoding='utf-8') as f:
-                    content = f.read()
-                raw_chars = [
-                    c.strip() for c in content.replace('\n', ',').split(',') if c.strip()
-                ]
-                valid_chars = [
-                    c for c in raw_chars
-                    if c in self.searcher.characters and c not in self.searcher.excluded_chars
-                ]
-                if valid_chars:
-                    valid_chars_list = list(set(valid_chars))
-                    file_name = basename(file_path)
-                    index = combo_box.findText(file_name)
-                    if index == -1:
-                        combo_box.addItem(file_name, valid_chars_list)
-                        index = combo_box.count() - 1
-                    else:
-                        combo_box.setItemData(index, valid_chars_list)
-                    combo_box.setCurrentIndex(index)
-                    self.toast_manager.show_toast(
-                        f"{len(valid_chars_list)} 人のキャラクターを読み込みました", duration=3000
-                    )
-                else:
-                    self.toast_manager.show_toast("ファイル内に有効なキャラクターが見つかりませんでした", duration=3000)
-            except Exception as e: # pylint: disable=broad-exception-caught
-                self.toast_manager.show_toast(f"ファイルの読み込み中にエラーが発生しました: {e}", duration=4000)
+        dlg.openProfileEditorRequested.connect(
+            lambda: self.switch_page(self.PAGE_PROFILE_EDITOR)
+        )
+
+        if dlg.exec() == SlotSelectorDialog.DialogCode.Accepted and dlg.result_selection:
+            label, selected_list = dlg.result_selection
+            if label == "CLEAR":
+                combo_box.blockSignals(True)
+                combo_box.setCurrentIndex(0)
+                while combo_box.count() > len(self.base_characters):
+                    combo_box.removeItem(combo_box.count() - 1)
+                combo_box.blockSignals(False)
+                self.update_submit_button_state()
+                self.toast_manager.show_toast(
+                    f"{slot_label} の候補絞り込みを解除しました", duration=2500
+                )
+            elif selected_list:
+                combo_box.blockSignals(True)
+                while combo_box.count() > len(self.base_characters):
+                    combo_box.removeItem(combo_box.count() - 1)
+                combo_box.addItem(label, selected_list)
+                combo_box.setCurrentIndex(combo_box.count() - 1)
+                combo_box.blockSignals(False)
+                self.update_submit_button_state()
+                self.toast_manager.show_toast(
+                    f"{slot_label} に {len(selected_list)} 人の候補を設定しました", duration=3000
+                )
 
     def on_submit_clicked(self):
         """on_submit_clicked function"""
@@ -530,65 +763,40 @@ class MainWindow(QMainWindow):
             )
 
         if update_result.added_characters:
-            self._show_new_characters_toast(
-                update_result.added_characters,
-                settings.get("last_exclude_path")
-            )
+            self._show_new_characters_toast(update_result.added_characters)
 
-        self._finish_startup(settings)
+        self._finish_startup()
 
-    def _show_new_characters_toast(self, added_characters: list, last_exclude_path: str):
-        """_show_new_characters_toast function"""
-        has_valid_exclude_file = bool(
-            last_exclude_path and P(last_exclude_path).exists()
-        )
-        actions = ["OK", "キャラクターを除外する"] if has_valid_exclude_file else ["OK"]
+    def _show_new_characters_toast(self, added_characters: list):
+        """新キャラクター追加時のトースト通知（プロファイルへの追加に対応）"""
         names = "、".join(added_characters)
+        target_profile = (
+            self.profile_manager.active_exclude_profile
+            or (self.profile_manager.get_profile_names()[0] if self.profile_manager.get_profile_names() else "未所持・除外デフォルト")
+        )
 
         def on_action(action: str):
             """on_action function"""
-            if action == "キャラクターを除外する":
-                self._append_to_exclude_file(last_exclude_path, added_characters)
+            if action == "除外プロファイルに追加":
+                added_count = self.profile_manager.append_characters_to_profile(
+                    target_profile, added_characters
+                )
+                self.profile_manager.set_active_exclude_profile(target_profile)
+                self._apply_active_profile_to_searcher(show_toast=False)
+                self._rebuild_exclude_profile_menu()
+                self._update_combo_boxes()
+                self._update_unload_action_state()
+                self.toast_manager.show_toast(
+                    f"プロファイル「{target_profile}」に {added_count} 名を追加し適用しました",
+                    duration=3000
+                )
 
         self.toast_manager.show_toast(
             f"新キャラクターが追加されました:\n{names}",
             duration=0,
-            actions=actions,
+            actions=["OK", "除外プロファイルに追加"],
             callback=on_action
         )
-
-    def _append_to_exclude_file(self, file_path: str, characters: list):
-        """_append_to_exclude_file function"""
-        try:
-            p = P(file_path)
-            content = p.read_text(encoding="utf-8") if p.exists() else ""
-            existing_chars = {c.strip() for c in content.split(',') if c.strip()}
-            to_add = [c for c in characters if c not in existing_chars]
-
-            if not to_add:
-                self.toast_manager.show_toast("既に対象キャラクターは除外されています", duration=3000)
-                return
-
-            stripped = content.rstrip()
-            if not stripped:
-                new_content = ",\n".join(to_add) + "\n"
-            else:
-                sep = ",\n" if not stripped.endswith(",") else "\n"
-                new_content = stripped + sep + ",\n".join(to_add) + "\n"
-
-            p.write_text(new_content, encoding="utf-8")
-
-            if self.searcher and self.searcher.load_excluded_characters(str(p)):
-                save_settings({"last_exclude_path": self.searcher.last_exclude_file_path})
-                self._update_combo_boxes()
-                self._update_unload_action_state()
-                self._reset_all_combos()
-                self.toast_manager.show_toast(
-                    f"除外ファイルに追記しました: {len(to_add)}名",
-                    duration=3000
-                )
-        except Exception as e: # pylint: disable=broad-exception-caught
-            self.toast_manager.show_toast(f"追記中にエラーが発生しました: {e}", duration=4000)
 
     def _on_race_bonus_toggled(self, checked: bool):
         """_on_race_bonus_toggled function"""
@@ -600,42 +808,13 @@ class MainWindow(QMainWindow):
 
     def _update_unload_action_state(self):
         """_update_unload_action_state function"""
-        has_excluded = bool(self.searcher and len(self.searcher.excluded_chars) > 0)
-        self.unload_excl_action.setEnabled(has_excluded)
-        if not has_excluded:
-            self.unload_excl_action.setChecked(False)
-
-    def _on_reload_exclude_file(self):
-        """_on_reload_exclude_file function"""
-        if not self.searcher:
-            self.toast_manager.show_toast("初期化が完了していません", duration=3000)
-            return
-        file_path, _ = QFileDialog.getOpenFileName(
-            self, "除外ファイルを選択", "", "Text Files (*.txt);;All Files (*)",
-            options=QFileDialog.Option.DontUseNativeDialog
+        has_excluded = bool(
+            self.searcher and (
+                len(self.searcher.excluded_chars) > 0
+                or self.profile_manager.active_exclude_profile is not None
+            )
         )
-        if file_path:
-            if self.searcher.load_excluded_characters(file_path):
-                save_settings({"last_exclude_path": self.searcher.last_exclude_file_path})
-                self._update_combo_boxes()
-                self._update_unload_action_state()
-                self.toast_manager.show_toast(
-                    f"除外ファイルを読み込みました: {len(self.searcher.excluded_chars)}人", duration=3000
-                )
-            else:
-                self.toast_manager.show_toast("除外ファイルの読み込みに失敗しました", duration=3000)
-        self._reset_all_combos()
-
-    def _on_unload_exclude_file(self):
-        """_on_unload_exclude_file function"""
-        if self.searcher:
-            self.searcher.excluded_chars.clear()
-            self.searcher.last_exclude_file_path = None
-            save_settings({"last_exclude_path": None})
-            self._update_combo_boxes()
-            self._update_unload_action_state()
-            self.toast_manager.show_toast("除外ファイルをアンロードしました", duration=3000)
-        self._reset_all_combos()
+        self.unload_excl_action.setEnabled(has_excluded)
 
     def _on_expand_toggled(self, checked):
         """_on_expand_toggled function"""
@@ -669,62 +848,29 @@ class MainWindow(QMainWindow):
     def _update_combo_boxes(self):
         """_update_combo_boxes function"""
         if self.searcher:
-            self.base_characters = ["未選択"] + self.searcher.get_available_characters()
+            available = self.searcher.get_available_characters()
+            available_set = set(available)
+            self.base_characters = ["未選択"] + available
             for (_, _), combo in self.combo_box_map.items():
                 current_text = combo.currentText()
+                current_data = combo.currentData()
                 combo.blockSignals(True)
                 combo.clear()
                 combo.addItems(self.base_characters)
-                if current_text in self.base_characters:
+                if isinstance(current_data, list):
+                    filtered_data = [c for c in current_data if c in available_set]
+                    if filtered_data:
+                        combo.addItem(current_text, filtered_data)
+                        combo.setCurrentIndex(combo.count() - 1)
+                elif current_text in self.base_characters:
                     combo.setCurrentText(current_text)
                 combo.blockSignals(False)
             self.update_submit_button_state()
 
-    def _finish_startup(self, settings):
-        """_finish_startup function"""
+    def _finish_startup(self):
+        """起動時のプロファイル反映とメニュー・コンボボックス初期化"""
+        self.profile_manager.reload()
+        self._apply_active_profile_to_searcher(show_toast=True)
+        self._rebuild_exclude_profile_menu()
         self._update_combo_boxes()
         self._update_unload_action_state()
-        last_exclude_path = settings.get("last_exclude_path")
-        if last_exclude_path and P(last_exclude_path).exists():
-            def handle_action(action):
-                """handle_action function"""
-                if action == "はい":
-                    if self.searcher and self.searcher.load_excluded_characters(last_exclude_path):
-                        save_settings({"last_exclude_path": self.searcher.last_exclude_file_path})
-                        self._update_combo_boxes()
-                        self._update_unload_action_state()
-                else:
-                    self._prompt_exclude_file()
-                self._reset_all_combos()
-            self.toast_manager.show_toast(
-                f"前回使用した除外ファイルを読み込みますか？\n[{last_exclude_path}]",
-                duration=0,
-                actions=["はい", "いいえ"],
-                callback=handle_action
-            )
-        else:
-            self._prompt_exclude_file()
-
-    def _prompt_exclude_file(self):
-        """_prompt_exclude_file function"""
-        def handle_action(action):
-            """handle_action function"""
-            if action == "ファイルを選択":
-                file_path, _ = QFileDialog.getOpenFileName(
-                    self, "除外ファイルを選択", "", "Text Files (*.txt);;All Files (*)",
-                    options=QFileDialog.Option.DontUseNativeDialog
-                )
-                if file_path:
-                    if self.searcher and self.searcher.load_excluded_characters(file_path):
-                        save_settings({"last_exclude_path": self.searcher.last_exclude_file_path})
-                        self._update_combo_boxes()
-                        self._update_unload_action_state()
-                    else:
-                        self.toast_manager.show_toast("除外ファイルの読み込みに失敗しました", duration=3000)
-            self._reset_all_combos()
-        self.toast_manager.show_toast(
-            "除外キャラクターファイル(TXT)を指定しますか？ (任意)",
-            duration=0,
-            actions=["ファイルを選択", "スキップ"],
-            callback=handle_action
-        )
