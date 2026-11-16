@@ -220,4 +220,61 @@ def get_global_stylesheet(is_dark: bool) -> str:
             selection-background-color: {p["bg_box_hover"]};
             border: 1px solid {p["border_box"]};
         }}
+        QLineEdit, QListWidget, QTextEdit {{
+            background-color: {p["bg_input"]};
+            color: {p["text_main"]};
+            border: 1px solid {p["border_box"]};
+            border-radius: 4px;
+            padding: 4px;
+        }}
+        QLineEdit:hover, QListWidget:hover {{
+            background-color: {p["bg_input_hover"]};
+        }}
+        #HeaderCard, #FooterCard {{
+            background-color: {p["bg_box"]};
+            border: 1px solid {p["border_box"]};
+            border-radius: 8px;
+        }}
+        #PeriodRaceCard, #CharaGroupCard {{
+            background-color: {p["bg_box"]};
+            border: 1px solid {p["border_box"]};
+            border-radius: 6px;
+        }}
+        #PeriodTitle, #CharaGroupTitle {{
+            color: {p["text_main"]};
+            font-weight: bold;
+            font-size: 13px;
+        }}
+        #ProgressBadge {{
+            background-color: {p["bg_box_hover"]};
+            color: {p["text_main"]};
+            border: 1px solid {p["border_box"]};
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-weight: bold;
+            font-size: 11px;
+        }}
+        QTabWidget::pane {{
+            border: 1px solid {p["border_box"]};
+            border-radius: 6px;
+            background-color: {p["bg_box"]};
+        }}
+        QTabBar::tab {{
+            background-color: {p["bg_input"]};
+            color: {p["text_main"]};
+            border: 1px solid {p["border_box"]};
+            border-bottom: none;
+            border-top-left-radius: 6px;
+            border-top-right-radius: 6px;
+            padding: 7px 22px;
+            margin-right: 4px;
+            font-weight: bold;
+        }}
+        QTabBar::tab:selected {{
+            background-color: {p["bg_box"]};
+            border-bottom: 2px solid #0097a7;
+        }}
+        QTabBar::tab:hover {{
+            background-color: {p["bg_input_hover"]};
+        }}
     """

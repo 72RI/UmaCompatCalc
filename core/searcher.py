@@ -41,6 +41,7 @@ class CompatibilitySearcher:
         self._load_data_from_source()
         self.excluded_chars: Set[str] = set()
         self.last_exclude_file_path: Optional[str] = None
+        self.active_exclude_profile: Optional[str] = None
         self.b_2d: Optional[bytes] = None
         self.b_3d: Optional[bytes] = None
         self.char_to_index = {}
@@ -52,6 +53,26 @@ class CompatibilitySearcher:
     def set_use_race_bonus(self, enabled: bool):
         """set_use_race_bonus function"""
         self.use_race_bonus = enabled
+
+    def reload_race_data(self) -> bool:
+        """ファイルから最新の確定G1レースデータをリロードし、ボーナスキャッシュをクリアする"""
+        reloaded = RaceDatabase.reload_from_file()
+        self._race_bonus_cache.clear()
+        return reloaded
+
+    def set_excluded_characters(
+        self, excluded: Set[str], profile_name: Optional[str] = None
+    ) -> None:
+        """プロファイル等から除外キャラクター集合を直接設定する"""
+        valid_chars = set(self.characters)
+        self.excluded_chars = {c.strip() for c in excluded if c.strip() in valid_chars}
+        self.active_exclude_profile = profile_name
+
+    def clear_excluded_characters(self) -> None:
+        """除外キャラクター設定を解除する"""
+        self.excluded_chars.clear()
+        self.active_exclude_profile = None
+        self.last_exclude_file_path = None
 
     def _get_race_bonus(self, c1: str, c2: str) -> int:
         """_get_race_bonus function"""
