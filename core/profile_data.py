@@ -3,6 +3,7 @@
 import ast
 import re
 import shutil
+import sys
 from pathlib import Path
 from typing import Dict, FrozenSet, List, Optional, Set
 
@@ -82,7 +83,10 @@ class ProfileDatabase:
     def reload_from_code_file(cls, profile_data_path: Optional[Path] = None) -> bool:
         """
         core/profile_data.py から DEFAULT_PROFILES を再読み込みしてクラス変数を更新する。
+        Nuitka 等でコンパイルされたバイナリ環境ではスキップする。
         """
+        if getattr(sys, "frozen", False) or "__compiled__" in globals():
+            return False
         if profile_data_path is None:
             profile_data_path = get_profile_data_file_path()
         if not profile_data_path.exists():

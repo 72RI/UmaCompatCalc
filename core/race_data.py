@@ -3,6 +3,7 @@
 import ast
 import re
 import shutil
+import sys
 from pathlib import Path
 from typing import Dict, FrozenSet, List, Optional, Set
 
@@ -166,6 +167,29 @@ def save_race_data_to_file(
 
     with open(race_data_path, "w", encoding="utf-8") as f:
         f.write(new_content)
+
+
+def save_race_data(
+    updated_dict: Dict[str, Set[str]],
+    race_data_path: Optional[Path] = None
+) -> None:
+    """
+    G1レースデータを settings.json の 'g1_race_overrides' に保存する。
+    開発環境（非コンパイル環境かつ core/race_data.py が存在する場合）では
+    ソースコード側の DEFAULT_G1_RACES も併せて更新する。
+    """
+    from core.storage import save_settings
+
+    overrides = {
+        char_name: sorted(list(races))
+        for char_name, races in updated_dict.items()
+    }
+    save_settings({"g1_race_overrides": overrides})
+
+    if not (getattr(sys, "frozen", False) or "__compiled__" in globals()):
+        target_path = race_data_path if race_data_path is not None else get_race_data_file_path()
+        if target_path.exists():
+            save_race_data_to_file(updated_dict, target_path)
 
 
 class RaceDatabase:
@@ -715,48 +739,63 @@ class RaceDatabase:
     @classmethod
     def reload_from_file(cls, race_data_path: Optional[Path] = None) -> bool:
         """
-        core/race_data.py ファイルから最新の DEFAULT_G1_RACES を再読み込みしてクラス変数を更新する。
-        QStackedWidget のフレーム切替時に呼び出される。
+        コード定義 (core/race_data.py) および settings.json の 'g1_race_overrides' から
+        最新の DEFAULT_G1_RACES を再読み込みしてクラス変数を更新する。
+        QStackedWidget のフレーム切替時や起動時に呼び出される。
         """
-        if race_data_path is None:
-            race_data_path = get_race_data_file_path()
-        if not race_data_path.exists():
-            return False
+        new_dict: Dict[str, FrozenSet[str]] = dict(_BASE_DEFAULT_G1_RACES)
 
-        try:
-            content = race_data_path.read_text(encoding="utf-8")
-            tree = ast.parse(content)
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ClassDef) and node.name == "RaceDatabase":
-                    for item in node.body:
-                        target_name = None
-                        value_node = None
-                        if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
-                            target_name = item.target.id
-                            value_node = item.value
-                        elif isinstance(item, ast.Assign):
-                            for t in item.targets:
-                                if isinstance(t, ast.Name):
-                                    target_name = t.id
+        if not (getattr(sys, "frozen", False) or "__compiled__" in globals()):
+            if race_data_path is None:
+                race_data_path = get_race_data_file_path()
+            if race_data_path.exists():
+                try:
+                    content = race_data_path.read_text(encoding="utf-8")
+                    tree = ast.parse(content)
+                    for node in ast.walk(tree):
+                        if isinstance(node, ast.ClassDef) and node.name == "RaceDatabase":
+                            for item in node.body:
+                                target_name = None
+                                value_node = None
+                                if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                                    target_name = item.target.id
                                     value_node = item.value
-                        if target_name == "DEFAULT_G1_RACES" and isinstance(value_node, ast.Dict):
-                            new_dict: Dict[str, FrozenSet[str]] = {}
-                            for k_node, v_node in zip(value_node.keys, value_node.values):
-                                if isinstance(k_node, ast.Constant) and isinstance(k_node.value, str):
-                                    char_name = k_node.value
-                                    races: Set[str] = set()
-                                    if isinstance(v_node, ast.Call) and v_node.args:
-                                        arg0 = v_node.args[0]
-                                        if isinstance(arg0, (ast.Set, ast.List, ast.Tuple)):
-                                            for elt in arg0.elts:
-                                                if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
-                                                    races.add(elt.value)
-                                    new_dict[char_name] = frozenset(races)
-                            cls.DEFAULT_G1_RACES = new_dict
-                            return True
-        except Exception as e:  # pylint: disable=broad-exception-caught
-            print(f"RaceDatabase のリロード中にエラーが発生しました: {e}")
-        return False
+                                elif isinstance(item, ast.Assign):
+                                    for t in item.targets:
+                                        if isinstance(t, ast.Name):
+                                            target_name = t.id
+                                            value_node = item.value
+                                if target_name == "DEFAULT_G1_RACES" and isinstance(value_node, ast.Dict):
+                                    parsed_dict: Dict[str, FrozenSet[str]] = {}
+                                    for k_node, v_node in zip(value_node.keys, value_node.values):
+                                        if isinstance(k_node, ast.Constant) and isinstance(k_node.value, str):
+                                            char_name = k_node.value
+                                            races: Set[str] = set()
+                                            if isinstance(v_node, ast.Call) and v_node.args:
+                                                arg0 = v_node.args[0]
+                                                if isinstance(arg0, (ast.Set, ast.List, ast.Tuple)):
+                                                    for elt in arg0.elts:
+                                                        if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                                                            races.add(elt.value)
+                                            parsed_dict[char_name] = frozenset(races)
+                                    new_dict = parsed_dict
+                                    break
+                except Exception as e:  # pylint: disable=broad-exception-caught
+                    print(f"RaceDatabase のリロード中にエラーが発生しました: {e}")
+
+        from core.storage import load_settings
+
+        settings = load_settings()
+        overrides = settings.get("g1_race_overrides")
+        if isinstance(overrides, dict):
+            for char_name, race_list in overrides.items():
+                if isinstance(race_list, list):
+                    new_dict[str(char_name)] = frozenset(
+                        str(r).strip() for r in race_list if str(r).strip()
+                    )
+
+        cls.DEFAULT_G1_RACES = new_dict
+        return True
 
     @classmethod
     def get_common_race_count(cls, char1: str, char2: str) -> int:
@@ -771,3 +810,6 @@ class RaceDatabase:
     def get_bonus_score(cls, char1: str, char2: str) -> int:
         """共通レース数 * 3 点"""
         return cls.get_common_race_count(char1, char2) * 3
+
+
+_BASE_DEFAULT_G1_RACES: Dict[str, FrozenSet[str]] = dict(RaceDatabase.DEFAULT_G1_RACES)

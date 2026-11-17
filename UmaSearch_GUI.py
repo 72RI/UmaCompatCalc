@@ -39,8 +39,13 @@ from core.puzzle import PuzzleStructure
 from core.storage import (
     get_data_dir, load_settings, save_settings, update_file, UpdateResult
 )
-from core.race_data import RaceDatabase, load_race_schedule, save_race_data_to_file
+from core.race_data import (
+    RaceDatabase, load_race_schedule, save_race_data, save_race_data_to_file
+)
 from core.profile_data import ProfileDatabase, ProfileManager, save_profiles_to_code_file
+from core.i18n import (
+    I18nManager, SUPPORTED_LOCALES, get_locale, set_locale, tr, tr_chara, tr_race
+)
 from core.searcher import CompatibilitySearcher, parse_chara_data
 from gui.theme import THEME_PALETTE, get_global_stylesheet
 from gui.layout import AnimatedFlowLayout
@@ -58,8 +63,9 @@ __all__ = [
     "OWNER", "REPO", "BRANCH", "FILE_PATH", "APP_NAME",
     "PuzzleStructure",
     "get_data_dir", "load_settings", "save_settings", "update_file", "UpdateResult",
-    "RaceDatabase", "load_race_schedule", "save_race_data_to_file",
+    "RaceDatabase", "load_race_schedule", "save_race_data", "save_race_data_to_file",
     "ProfileDatabase", "ProfileManager", "save_profiles_to_code_file",
+    "I18nManager", "SUPPORTED_LOCALES", "get_locale", "set_locale", "tr", "tr_chara", "tr_race",
     "CompatibilitySearcher", "parse_chara_data",
     "THEME_PALETTE", "get_global_stylesheet",
     "AnimatedFlowLayout",

@@ -7,6 +7,8 @@ from PySide6.QtWidgets import (
     QScrollArea, QFrame, QLabel, QCheckBox, QPushButton, QLineEdit
 )
 
+from core.i18n import tr, tr_chara, tr_kana_row
+
 
 KANA_ROWS = [
     ("ア行", "アイウエオァィゥェォヴあいうえおぁぃぅぇぉ"),
@@ -54,22 +56,22 @@ class CharaGroupCard(QFrame):
         header_layout.setContentsMargins(0, 0, 0, 0)
         header_layout.setSpacing(6)
 
-        self.title_label = QLabel(f"{self.group_name} ({len(self.characters)})")
+        self.title_label = QLabel(f"{tr_kana_row(self.group_name)} ({len(self.characters)})")
         self.title_label.setObjectName("CharaGroupTitle")
         header_layout.addWidget(self.title_label)
         header_layout.addStretch()
 
-        sel_all_btn = QPushButton("行選択")
-        sel_all_btn.setFixedHeight(22)
-        sel_all_btn.setStyleSheet("font-size: 11px; padding: 1px 6px;")
-        sel_all_btn.clicked.connect(lambda: self.set_group_checked(True))
-        header_layout.addWidget(sel_all_btn)
+        self.sel_all_btn = QPushButton(tr("grid.row_select"))
+        self.sel_all_btn.setFixedHeight(22)
+        self.sel_all_btn.setStyleSheet("font-size: 11px; padding: 1px 6px;")
+        self.sel_all_btn.clicked.connect(lambda: self.set_group_checked(True))
+        header_layout.addWidget(self.sel_all_btn)
 
-        clear_btn = QPushButton("行解除")
-        clear_btn.setFixedHeight(22)
-        clear_btn.setStyleSheet("font-size: 11px; padding: 1px 6px;")
-        clear_btn.clicked.connect(lambda: self.set_group_checked(False))
-        header_layout.addWidget(clear_btn)
+        self.clear_btn = QPushButton(tr("grid.row_clear"))
+        self.clear_btn.setFixedHeight(22)
+        self.clear_btn.setStyleSheet("font-size: 11px; padding: 1px 6px;")
+        self.clear_btn.clicked.connect(lambda: self.set_group_checked(False))
+        header_layout.addWidget(self.clear_btn)
 
         layout.addLayout(header_layout)
 
@@ -78,7 +80,7 @@ class CharaGroupCard(QFrame):
         grid.setSpacing(4)
 
         for idx, chara in enumerate(self.characters):
-            cb = QCheckBox(chara)
+            cb = QCheckBox(tr_chara(chara))
             cb.setStyleSheet(
                 "QCheckBox { background: transparent; border: none; "
                 "padding: 2px 0px; font-size: 12px; }"
@@ -114,12 +116,20 @@ class CharaGroupCard(QFrame):
         visible_count = 0
         kw = keyword.strip().lower()
         for chara, cb in self.checkboxes.items():
-            matched = (not kw) or (kw in chara.lower())
+            matched = (not kw) or (kw in chara.lower()) or (kw in cb.text().lower())
             cb.setVisible(matched)
             if matched:
                 visible_count += 1
         self.setVisible(visible_count > 0)
         return visible_count
+
+    def retranslate_ui(self):
+        """現在の言語に合わせてカード内テキストを更新する。"""
+        self.title_label.setText(f"{tr_kana_row(self.group_name)} ({len(self.characters)})")
+        self.sel_all_btn.setText(tr("grid.row_select"))
+        self.clear_btn.setText(tr("grid.row_clear"))
+        for chara, cb in self.checkboxes.items():
+            cb.setText(tr_chara(chara))
 
 
 class CharacterCheckGridWidget(QWidget):
@@ -149,12 +159,12 @@ class CharacterCheckGridWidget(QWidget):
         toolbar_layout.setContentsMargins(0, 0, 0, 0)
         toolbar_layout.setSpacing(8)
 
-        filter_label = QLabel("検索:")
-        filter_label.setStyleSheet("font-weight: bold; font-size: 12px;")
-        toolbar_layout.addWidget(filter_label)
+        self.filter_label = QLabel(tr("grid.search_label"))
+        self.filter_label.setStyleSheet("font-weight: bold; font-size: 12px;")
+        toolbar_layout.addWidget(self.filter_label)
 
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("ウマ娘名でフィルタ...")
+        self.search_input.setPlaceholderText(tr("grid.search_placeholder"))
         self.search_input.setClearButtonEnabled(True)
         self.search_input.setMaximumWidth(260)
         self.search_input.textChanged.connect(self._on_filter_changed)
@@ -162,15 +172,15 @@ class CharacterCheckGridWidget(QWidget):
 
         toolbar_layout.addStretch()
 
-        self.select_all_btn = QPushButton("すべて選択")
+        self.select_all_btn = QPushButton(tr("grid.select_all"))
         self.select_all_btn.clicked.connect(self.select_all)
         toolbar_layout.addWidget(self.select_all_btn)
 
-        self.clear_all_btn = QPushButton("すべて解除")
+        self.clear_all_btn = QPushButton(tr("grid.clear_all"))
         self.clear_all_btn.clicked.connect(self.clear_all)
         toolbar_layout.addWidget(self.clear_all_btn)
 
-        self.invert_btn = QPushButton("選択を反転")
+        self.invert_btn = QPushButton(tr("grid.invert"))
         self.invert_btn.clicked.connect(self.invert_selection)
         toolbar_layout.addWidget(self.invert_btn)
 
@@ -199,18 +209,18 @@ class CharacterCheckGridWidget(QWidget):
         footer_layout.setSpacing(4)
 
         summary_header = QHBoxLayout()
-        summary_title = QLabel("選択中のウマ娘:")
-        summary_title.setStyleSheet("font-weight: bold; font-size: 12px;")
-        summary_header.addWidget(summary_title)
+        self.summary_title = QLabel(tr("grid.selected_title"))
+        self.summary_title.setStyleSheet("font-weight: bold; font-size: 12px;")
+        summary_header.addWidget(self.summary_title)
 
-        self.count_badge = QLabel("0 / 0 人")
+        self.count_badge = QLabel(tr("grid.count_badge", count=0, total=0))
         self.count_badge.setStyleSheet("font-weight: bold; color: #0097a7; font-size: 12px;")
         summary_header.addWidget(self.count_badge)
         summary_header.addStretch()
 
         footer_layout.addLayout(summary_header)
 
-        self.summary_label = QLabel("（未選択）")
+        self.summary_label = QLabel(tr("grid.none_selected"))
         self.summary_label.setWordWrap(True)
         self.summary_label.setStyleSheet("font-size: 12px; color: #888888; font-style: italic;")
         footer_layout.addWidget(self.summary_label)
@@ -327,17 +337,32 @@ class CharacterCheckGridWidget(QWidget):
         selected = sorted(list(self.get_selected_characters()))
         total = len(self.all_characters)
         count = len(selected)
-        self.count_badge.setText(f"{count} / {total} 人")
+        self.count_badge.setText(tr("grid.count_badge", count=count, total=total))
 
         if not selected:
-            self.summary_label.setText("（選択なし）")
+            self.summary_label.setText(tr("grid.none_selected"))
             self.summary_label.setStyleSheet(
                 "font-size: 12px; color: #888888; font-style: italic;"
             )
         else:
+            display_names = [tr_chara(c) for c in selected[:35]]
             if len(selected) <= 35:
-                display_text = " / ".join(selected)
+                display_text = " / ".join(display_names)
             else:
-                display_text = " / ".join(selected[:35]) + f" ... 他 {len(selected) - 35} 人"
+                display_text = " / ".join(display_names) + tr(
+                    "grid.more_suffix", count=len(selected) - 35
+                )
             self.summary_label.setText(display_text)
             self.summary_label.setStyleSheet("font-size: 12px; font-weight: bold;")
+
+    def retranslate_ui(self):
+        """現在の言語に合わせてツールバー・カード・フッターを再翻訳する。"""
+        self.filter_label.setText(tr("grid.search_label"))
+        self.search_input.setPlaceholderText(tr("grid.search_placeholder"))
+        self.select_all_btn.setText(tr("grid.select_all"))
+        self.clear_all_btn.setText(tr("grid.clear_all"))
+        self.invert_btn.setText(tr("grid.invert"))
+        self.summary_title.setText(tr("grid.selected_title"))
+        for card in self.cards:
+            card.retranslate_ui()
+        self.update_summary()
