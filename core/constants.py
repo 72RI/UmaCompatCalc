@@ -1,11 +1,11 @@
 """Constants and environment flags for UmaSearch."""
 
-import sys
 from pathlib import Path as P
+import sys
 
 CURRENT_EXE_NAME = P(sys.argv[0]).name.lower()
-_keywords = ["reset", "delete", "offline"]
-_found_keywords = [kw for kw in _keywords if kw in CURRENT_EXE_NAME]
+_KEYWORDS = ("reset", "delete", "offline")
+_found_keywords = [kw for kw in _KEYWORDS if kw in CURRENT_EXE_NAME]
 if len(_found_keywords) > 1:
     IS_RESET = False
     IS_DELETE = False

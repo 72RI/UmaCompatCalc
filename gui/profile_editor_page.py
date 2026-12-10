@@ -1,6 +1,4 @@
-"""Profile Editor Page and Slot Character Selector Dialog for UmaSearch."""
-
-from typing import List, Optional, Set, Tuple
+"""Profile Editor Page and Slot Character Selector Dialog for UmaSearch (Python 3.15+)."""
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
@@ -10,6 +8,7 @@ from PySide6.QtWidgets import (
     QCheckBox, QTabWidget, QInputDialog, QMessageBox
 )
 
+from core.i18n import tr, tr_chara
 from core.profile_data import ProfileManager
 from gui.character_check_grid import CharacterCheckGridWidget
 
@@ -17,8 +16,7 @@ from gui.character_check_grid import CharacterCheckGridWidget
 class ProfileEditorPage(QWidget):
     """
     QStackedWidget 内に配置されるキャラクタープロファイル管理・編集ページ。
-    保存時は settings.json（または core/profile_data.py）のみを更新し、
-    探索画面へのフレーム切替時に一括リロードされる。
+    保存時は settings.json のみを更新し、探索画面へのフレーム切替時に一括リロードされる。
     """
     backRequested = Signal()
     toastRequested = Signal(str, int)
@@ -26,12 +24,12 @@ class ProfileEditorPage(QWidget):
     def __init__(
         self,
         profile_manager: ProfileManager,
-        all_characters: Optional[List[str]] = None,
-        parent=None
+        all_characters: list[str] | None = None,
+        parent=None,
     ):
         super().__init__(parent)
         self.profile_manager = profile_manager
-        self.all_characters: List[str] = list(all_characters) if all_characters else []
+        self.all_characters: list[str] = list(all_characters) if all_characters else []
         self._init_ui()
         if self.all_characters:
             self.refresh_data(self.all_characters)
@@ -48,59 +46,50 @@ class ProfileEditorPage(QWidget):
         header_layout.setContentsMargins(12, 10, 12, 10)
         header_layout.setSpacing(8)
 
-        self.back_btn = QPushButton("← 探索画面へ戻る")
-        self.back_btn.setToolTip("継承探索画面へ戻ります（変更内容は自動的にリロードされます）")
+        self.back_btn = QPushButton(tr("common.back_to_search"))
+        self.back_btn.setToolTip(tr("common.back_to_search_tip"))
         self.back_btn.clicked.connect(self.backRequested.emit)
         header_layout.addWidget(self.back_btn)
 
-        prof_label = QLabel("プロファイル:")
-        prof_label.setStyleSheet("font-weight: bold; font-size: 13px;")
-        header_layout.addWidget(prof_label)
+        self.prof_label = QLabel(tr("profile.label"))
+        self.prof_label.setStyleSheet("font-weight: bold; font-size: 13px;")
+        header_layout.addWidget(self.prof_label)
 
         self.profile_combo = QComboBox()
         self.profile_combo.setMinimumWidth(190)
         self.profile_combo.currentIndexChanged.connect(self._on_profile_changed)
         header_layout.addWidget(self.profile_combo)
 
-        self.new_btn = QPushButton("新規作成")
-        self.new_btn.setToolTip("新しい空のプロファイルを作成します")
+        self.new_btn = QPushButton(tr("profile.new"))
+        self.new_btn.setToolTip(tr("profile.new_tip"))
         self.new_btn.clicked.connect(self._on_new_profile)
         header_layout.addWidget(self.new_btn)
 
-        self.rename_btn = QPushButton("名前変更")
-        self.rename_btn.setToolTip("選択中のプロファイル名を変更します")
+        self.rename_btn = QPushButton(tr("profile.rename"))
+        self.rename_btn.setToolTip(tr("profile.rename_tip"))
         self.rename_btn.clicked.connect(self._on_rename_profile)
         header_layout.addWidget(self.rename_btn)
 
-        self.delete_btn = QPushButton("削除")
-        self.delete_btn.setToolTip("選択中のプロファイルを削除します")
+        self.delete_btn = QPushButton(tr("profile.delete"))
+        self.delete_btn.setToolTip(tr("profile.delete_tip"))
         self.delete_btn.clicked.connect(self._on_delete_profile)
         header_layout.addWidget(self.delete_btn)
 
-        self.active_exclude_cb = QCheckBox("グローバル除外に適用")
-        self.active_exclude_cb.setToolTip(
-            "チェックを入れると、このプロファイルに含まれるウマ娘を探索全体から除外します"
-        )
+        self.active_exclude_cb = QCheckBox(tr("profile.apply_global_exclude"))
+        self.active_exclude_cb.setToolTip(tr("profile.apply_global_exclude_tip"))
         self.active_exclude_cb.toggled.connect(self._on_active_exclude_toggled)
         header_layout.addWidget(self.active_exclude_cb)
 
         header_layout.addStretch()
 
-        self.export_code_btn = QPushButton("コード定義へ書き出し")
-        self.export_code_btn.setToolTip(
-            "現在の全プロファイルを core/profile_data.py の DEFAULT_PROFILES として直接書き出します"
-        )
-        self.export_code_btn.clicked.connect(self._on_export_to_code)
-        header_layout.addWidget(self.export_code_btn)
-
-        self.save_btn = QPushButton("プロファイルを保存")
+        self.save_btn = QPushButton(tr("profile.save"))
         self.save_btn.setObjectName("SaveBtn")
         self.save_btn.setStyleSheet(
             "QPushButton#SaveBtn { font-weight: bold; padding: 6px 14px; "
             "background-color: #00838f; color: #ffffff; border-radius: 4px; }\n"
             "QPushButton#SaveBtn:hover { background-color: #0097a7; }"
         )
-        self.save_btn.setToolTip("チェック状態を現在のプロファイルに保存します (Ctrl + S / Ctrl + Enter)")
+        self.save_btn.setToolTip(tr("profile.save_tip"))
         self.save_btn.clicked.connect(self.on_save_profile)
         header_layout.addWidget(self.save_btn)
 
@@ -125,7 +114,7 @@ class ProfileEditorPage(QWidget):
         self.save_shortcut3.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.save_shortcut3.activated.connect(self.on_save_profile)
 
-    def refresh_data(self, all_characters: Optional[List[str]] = None):
+    def refresh_data(self, all_characters: list[str] | None = None):
         """画面切替時に最新のキャラクターリストとプロファイル設定をリロードする"""
         if all_characters is not None:
             if all_characters != self.all_characters:
@@ -135,7 +124,7 @@ class ProfileEditorPage(QWidget):
         self.profile_manager.reload()
         self._rebuild_profile_combo()
 
-    def _rebuild_profile_combo(self, select_name: Optional[str] = None):
+    def _rebuild_profile_combo(self, select_name: str | None = None):
         current = select_name or self.profile_combo.currentText()
         names = self.profile_manager.get_profile_names()
 
@@ -174,34 +163,36 @@ class ProfileEditorPage(QWidget):
         if checked:
             self.profile_manager.set_active_exclude_profile(prof_name)
             self.toastRequested.emit(
-                f"「{prof_name}」をグローバル除外プロファイルに設定しました", 2500
+                tr("profile.toast_global_set", name=prof_name), 2500
             )
         else:
             if self.profile_manager.active_exclude_profile == prof_name:
                 self.profile_manager.set_active_exclude_profile(None)
-                self.toastRequested.emit("グローバル除外プロファイルの適用を解除しました", 2500)
+                self.toastRequested.emit(tr("profile.toast_global_unset"), 2500)
 
     def _on_new_profile(self):
         name, ok = QInputDialog.getText(
-            self, "新規プロファイル作成", "新しいプロファイル名を入力してください:"
+            self, tr("profile.new_title"), tr("profile.new_prompt")
         )
         if not ok or not name.strip():
             return
         clean_name = name.strip()
         if clean_name in self.profile_manager.get_profile_names():
-            QMessageBox.warning(self, "重複エラー", f"プロファイル「{clean_name}」は既に存在します。")
+            QMessageBox.warning(
+                self, tr("profile.dup_title"), tr("profile.dup_body", name=clean_name)
+            )
             return
 
         self.profile_manager.save_profile(clean_name, set())
         self._rebuild_profile_combo(select_name=clean_name)
-        self.toastRequested.emit(f"プロファイル「{clean_name}」を作成しました", 2500)
+        self.toastRequested.emit(tr("profile.created_toast", name=clean_name), 2500)
 
     def _on_rename_profile(self):
         old_name = self.profile_combo.currentText().strip()
         if not old_name:
             return
         new_name, ok = QInputDialog.getText(
-            self, "プロファイル名変更", "新しいプロファイル名を入力してください:", text=old_name
+            self, tr("profile.rename_title"), tr("profile.rename_prompt"), text=old_name
         )
         if not ok or not new_name.strip():
             return
@@ -209,12 +200,16 @@ class ProfileEditorPage(QWidget):
         if clean_new == old_name:
             return
         if clean_new in self.profile_manager.get_profile_names():
-            QMessageBox.warning(self, "重複エラー", f"プロファイル「{clean_new}」は既に存在します。")
+            QMessageBox.warning(
+                self, tr("profile.dup_title"), tr("profile.dup_body", name=clean_new)
+            )
             return
 
         if self.profile_manager.rename_profile(old_name, clean_new):
             self._rebuild_profile_combo(select_name=clean_new)
-            self.toastRequested.emit(f"「{old_name}」を「{clean_new}」に変更しました", 2500)
+            self.toastRequested.emit(
+                tr("profile.renamed_toast", old_name=old_name, new_name=clean_new), 2500
+            )
 
     def _on_delete_profile(self):
         prof_name = self.profile_combo.currentText().strip()
@@ -222,8 +217,8 @@ class ProfileEditorPage(QWidget):
             return
         reply = QMessageBox.question(
             self,
-            "プロファイル削除の確認",
-            f"プロファイル「{prof_name}」を削除しますか？",
+            tr("profile.delete_title"),
+            tr("profile.delete_body", name=prof_name),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No
         )
@@ -232,37 +227,37 @@ class ProfileEditorPage(QWidget):
 
         if self.profile_manager.delete_profile(prof_name):
             self._rebuild_profile_combo()
-            self.toastRequested.emit(f"プロファイル「{prof_name}」を削除しました", 2500)
+            self.toastRequested.emit(tr("profile.deleted_toast", name=prof_name), 2500)
 
     def on_save_profile(self):
         """現在のチェックボックス選択状態をプロファイルに保存する"""
         prof_name = self.profile_combo.currentText().strip()
         if not prof_name:
-            QMessageBox.warning(self, "警告", "保存先のプロファイルが選択されていません。")
+            QMessageBox.warning(self, tr("common.warning"), tr("profile.warn_no_target"))
             return
 
         selected_chars = self.check_grid.get_selected_characters()
         self.profile_manager.save_profile(prof_name, selected_chars)
         self.toastRequested.emit(
-            f"プロファイル「{prof_name}」({len(selected_chars)}人)を保存しました", 2500
+            tr("profile.saved_toast", name=prof_name, count=len(selected_chars)), 2500
         )
 
-    def _on_export_to_code(self):
-        """現在編集中の状態も含めて core/profile_data.py のコード定義へ書き出す"""
-        prof_name = self.profile_combo.currentText().strip()
-        if prof_name:
-            selected_chars = self.check_grid.get_selected_characters()
-            self.profile_manager.save_profile(prof_name, selected_chars)
-
-        try:
-            self.profile_manager.export_all_to_code_file()
-            self.toastRequested.emit(
-                "core/profile_data.py の DEFAULT_PROFILES を更新しました", 3000
-            )
-        except Exception as e:  # pylint: disable=broad-exception-caught
-            QMessageBox.critical(
-                self, "書き出しエラー", f"core/profile_data.py への書き出しに失敗しました:\n{e}"
-            )
+    def retranslate_ui(self):
+        """現在の言語に合わせて画面内テキストを再翻訳する"""
+        self.back_btn.setText(tr("common.back_to_search"))
+        self.back_btn.setToolTip(tr("common.back_to_search_tip"))
+        self.prof_label.setText(tr("profile.label"))
+        self.new_btn.setText(tr("profile.new"))
+        self.new_btn.setToolTip(tr("profile.new_tip"))
+        self.rename_btn.setText(tr("profile.rename"))
+        self.rename_btn.setToolTip(tr("profile.rename_tip"))
+        self.delete_btn.setText(tr("profile.delete"))
+        self.delete_btn.setToolTip(tr("profile.delete_tip"))
+        self.active_exclude_cb.setText(tr("profile.apply_global_exclude"))
+        self.active_exclude_cb.setToolTip(tr("profile.apply_global_exclude_tip"))
+        self.save_btn.setText(tr("profile.save"))
+        self.save_btn.setToolTip(tr("profile.save_tip"))
+        self.check_grid.retranslate_ui()
 
 
 class SlotSelectorDialog(QDialog):
@@ -278,13 +273,13 @@ class SlotSelectorDialog(QDialog):
         self,
         slot_label: str,
         profile_manager: ProfileManager,
-        available_characters: List[str],
-        all_characters: List[str],
-        initial_selected: Optional[List[str]] = None,
-        parent=None
+        available_characters: list[str],
+        all_characters: list[str],
+        initial_selected: list[str] | None = None,
+        parent=None,
     ):
         super().__init__(parent)
-        self.setWindowTitle(f"{slot_label} スロットの候補ウマ娘設定")
+        self.setWindowTitle(tr("slot.dialog_title", slot=slot_label))
         self.resize(780, 600)
         self.setMinimumSize(660, 480)
 
@@ -295,7 +290,7 @@ class SlotSelectorDialog(QDialog):
         self.initial_selected = set(initial_selected) if initial_selected else set()
 
         # 戻り値: (表示ラベル, 選択された有効キャラクターリスト) / クリア時は ("CLEAR", [])
-        self.result_selection: Optional[Tuple[str, List[str]]] = None
+        self.result_selection: tuple[str, list[str]] | None = None
 
         self._init_ui()
 
@@ -315,7 +310,7 @@ class SlotSelectorDialog(QDialog):
         tab1_layout.setSpacing(12)
 
         prof_row = QHBoxLayout()
-        prof_label = QLabel("使用するプロファイル:")
+        prof_label = QLabel(tr("slot.use_profile"))
         prof_label.setStyleSheet("font-weight: bold; font-size: 13px;")
         prof_row.addWidget(prof_label)
 
@@ -325,16 +320,14 @@ class SlotSelectorDialog(QDialog):
         self.profile_combo.currentIndexChanged.connect(self._update_profile_preview)
         prof_row.addWidget(self.profile_combo)
 
-        self.invert_profile_cb = QCheckBox("プロファイル反転（登録外のウマ娘を候補にする）")
-        self.invert_profile_cb.setToolTip(
-            "除外用プロファイル等を使って「そこに含まれないウマ娘」を候補にしたい場合にチェックします"
-        )
+        self.invert_profile_cb = QCheckBox(tr("slot.invert_profile"))
+        self.invert_profile_cb.setToolTip(tr("slot.invert_profile_tip"))
         self.invert_profile_cb.toggled.connect(self._update_profile_preview)
         prof_row.addWidget(self.invert_profile_cb)
 
         prof_row.addStretch()
 
-        edit_prof_btn = QPushButton("プロファイル管理画面を開く...")
+        edit_prof_btn = QPushButton(tr("slot.open_editor"))
         edit_prof_btn.clicked.connect(self._on_open_profile_editor)
         prof_row.addWidget(edit_prof_btn)
 
@@ -346,7 +339,7 @@ class SlotSelectorDialog(QDialog):
         preview_layout.setContentsMargins(12, 10, 12, 10)
         preview_layout.setSpacing(6)
 
-        self.preview_count_label = QLabel("対象候補: 0 人")
+        self.preview_count_label = QLabel(tr("slot.preview_count", count=0))
         self.preview_count_label.setStyleSheet(
             "font-weight: bold; color: #0097a7; font-size: 13px;"
         )
@@ -358,7 +351,7 @@ class SlotSelectorDialog(QDialog):
         preview_layout.addWidget(self.preview_chars_label)
 
         tab1_layout.addWidget(preview_card, stretch=1)
-        self.tab_widget.addTab(tab1, "プロファイルからロード")
+        self.tab_widget.addTab(tab1, tr("slot.tab_profile"))
 
         # ======================================================================
         # タブ2: 一回限りのキャラクターリスト選択（チェックボックス）
@@ -369,12 +362,12 @@ class SlotSelectorDialog(QDialog):
         tab2_layout.setSpacing(8)
 
         tab2_top_row = QHBoxLayout()
-        tab2_info = QLabel("このスロットに限定する候補ウマ娘をチェックボックスで選択してください（グローバル除外設定済みのキャラは除かれています）:")
+        tab2_info = QLabel(tr("slot.custom_info"))
         tab2_info.setStyleSheet("font-size: 12px;")
         tab2_top_row.addWidget(tab2_info)
         tab2_top_row.addStretch()
 
-        save_as_prof_btn = QPushButton("現在の選択を新規プロファイルとして保存...")
+        save_as_prof_btn = QPushButton(tr("slot.save_as_profile"))
         save_as_prof_btn.clicked.connect(self._on_save_custom_as_profile)
         tab2_top_row.addWidget(save_as_prof_btn)
         tab2_layout.addLayout(tab2_top_row)
@@ -386,7 +379,7 @@ class SlotSelectorDialog(QDialog):
             self.custom_check_grid.set_selected_characters(self.initial_selected)
         tab2_layout.addWidget(self.custom_check_grid, stretch=1)
 
-        self.tab_widget.addTab(tab2, "チェックボックスで個別選択 (一回限り)")
+        self.tab_widget.addTab(tab2, tr("slot.tab_custom"))
 
         # 既にカスタム選択等がある場合はタブ2を初期表示にする
         if self.initial_selected:
@@ -398,17 +391,17 @@ class SlotSelectorDialog(QDialog):
         # 下部アクションボタン
         # ======================================================================
         bottom_layout = QHBoxLayout()
-        clear_slot_btn = QPushButton("スロットの絞り込みを解除（未選択に戻す）")
+        clear_slot_btn = QPushButton(tr("slot.clear_slot"))
         clear_slot_btn.clicked.connect(self._on_clear_slot)
         bottom_layout.addWidget(clear_slot_btn)
 
         bottom_layout.addStretch()
 
-        cancel_btn = QPushButton("キャンセル")
+        cancel_btn = QPushButton(tr("common.cancel"))
         cancel_btn.clicked.connect(self.reject)
         bottom_layout.addWidget(cancel_btn)
 
-        apply_btn = QPushButton("このスロットに適用")
+        apply_btn = QPushButton(tr("slot.apply_slot"))
         apply_btn.setObjectName("SaveBtn")
         apply_btn.setStyleSheet(
             "QPushButton#SaveBtn { font-weight: bold; padding: 6px 18px; "
@@ -422,7 +415,7 @@ class SlotSelectorDialog(QDialog):
 
         self._update_profile_preview()
 
-    def _get_profile_effective_chars(self) -> List[str]:
+    def _get_profile_effective_chars(self) -> list[str]:
         prof_name = self.profile_combo.currentText().strip()
         if not prof_name:
             return []
@@ -436,24 +429,24 @@ class SlotSelectorDialog(QDialog):
     def _update_profile_preview(self):
         effective = self._get_profile_effective_chars()
         self.preview_count_label.setText(
-            f"有効な候補ウマ娘: {len(effective)} 人 （グローバル除外反映後）"
+            tr("slot.preview_count", count=len(effective))
         )
         if not effective:
-            self.preview_chars_label.setText(
-                "（有効なキャラクターが0人です。プロファイルにキャラクターを追加するか、「プロファイル反転」をお試しください）"
+            self.preview_chars_label.setText(tr("slot.preview_empty"))
+            self.preview_chars_label.setStyleSheet(
+                "font-size: 12px; color: #888888; font-style: italic;"
             )
-            self.preview_chars_label.setStyleSheet("font-size: 12px; color: #888888; font-style: italic;")
         else:
-            self.preview_chars_label.setText(" / ".join(effective))
+            self.preview_chars_label.setText(" / ".join(tr_chara(c) for c in effective))
             self.preview_chars_label.setStyleSheet("font-size: 12px; font-weight: bold;")
 
     def _on_save_custom_as_profile(self):
         selected = self.custom_check_grid.get_selected_characters()
         if not selected:
-            QMessageBox.warning(self, "警告", "保存するキャラクターが1人も選択されていません。")
+            QMessageBox.warning(self, tr("common.warning"), tr("slot.warn_empty_save"))
             return
         name, ok = QInputDialog.getText(
-            self, "新規プロファイル保存", "保存するプロファイル名を入力してください:"
+            self, tr("slot.save_new_title"), tr("slot.save_new_prompt")
         )
         if not ok or not name.strip():
             return
@@ -467,7 +460,9 @@ class SlotSelectorDialog(QDialog):
         self.profile_combo.blockSignals(False)
         self._update_profile_preview()
         QMessageBox.information(
-            self, "保存完了", f"プロファイル「{clean_name}」({len(selected)}人)を保存しました。"
+            self,
+            tr("slot.save_new_done_title"),
+            tr("slot.save_new_done_body", name=clean_name, count=len(selected)),
         )
 
     def _on_open_profile_editor(self):
@@ -482,28 +477,29 @@ class SlotSelectorDialog(QDialog):
         if self.tab_widget.currentIndex() == 0:
             prof_name = self.profile_combo.currentText().strip()
             if not prof_name:
-                QMessageBox.warning(self, "警告", "プロファイルが選択されていません。")
+                QMessageBox.warning(self, tr("common.warning"), tr("slot.warn_no_profile"))
                 return
             effective = self._get_profile_effective_chars()
             if not effective:
                 QMessageBox.warning(
-                    self, "警告", "対象となる有効なキャラクターが0人のため適用できません。"
+                    self, tr("common.warning"), tr("slot.warn_zero_candidates")
                 )
                 return
-            suffix = " (反転)" if self.invert_profile_cb.isChecked() else ""
-            label = f"[P:{prof_name}{suffix} ({len(effective)}人)]"
+            suffix = tr("search.slot_label_inverted") if self.invert_profile_cb.isChecked() else ""
+            label = tr("search.slot_label_profile", name=prof_name, suffix=suffix, count=len(effective))
             self.result_selection = (label, effective)
             self.accept()
         else:
+            selected_set = self.custom_check_grid.get_selected_characters()
             selected = [
                 c for c in self.available_characters
-                if c in self.custom_check_grid.get_selected_characters()
+                if c in selected_set
             ]
             if not selected:
                 QMessageBox.warning(
-                    self, "警告", "キャラクターが1人もチェックされていません。"
+                    self, tr("common.warning"), tr("slot.warn_zero_checked")
                 )
                 return
-            label = f"[カスタム選択 ({len(selected)}人)]"
+            label = tr("search.slot_label_custom", count=len(selected))
             self.result_selection = (label, selected)
             self.accept()

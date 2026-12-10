@@ -1,8 +1,9 @@
 """
 ウマ娘プリティーダービーの「継承イベント」で最も相性の良い祖父母・親の組み合わせを探すツールのGUI版。
 
-# 動作には以下のライブラリが必要です:
-  - PySide6 : GUIの描画に使用します（通信・探索・キャッシュ処理等はすべて標準ライブラリで動作します）。
+# 動作環境:
+  - Python 3.15 以降（PEP 814 frozendict 定数ブロブ最適化・Nuitka コンパイル前提）
+  - PySide6 : GUIの描画に使用します（通信・探索処理等はすべて標準ライブラリで動作します）。
 
 # 使用データの配置先:
   - データは次のパスに配置されます : <USER>/AppData/Local/UmaSearch/
@@ -39,8 +40,13 @@ from core.puzzle import PuzzleStructure
 from core.storage import (
     get_data_dir, load_settings, save_settings, update_file, UpdateResult
 )
-from core.race_data import RaceDatabase, load_race_schedule, save_race_data_to_file
+from core.race_data import (
+    RaceDatabase, load_race_schedule, save_race_data, save_race_data_to_file
+)
 from core.profile_data import ProfileDatabase, ProfileManager, save_profiles_to_code_file
+from core.i18n import (
+    I18nManager, SUPPORTED_LOCALES, get_locale, set_locale, tr, tr_chara, tr_race
+)
 from core.searcher import CompatibilitySearcher, parse_chara_data
 from gui.theme import THEME_PALETTE, get_global_stylesheet
 from gui.layout import AnimatedFlowLayout
@@ -58,8 +64,9 @@ __all__ = [
     "OWNER", "REPO", "BRANCH", "FILE_PATH", "APP_NAME",
     "PuzzleStructure",
     "get_data_dir", "load_settings", "save_settings", "update_file", "UpdateResult",
-    "RaceDatabase", "load_race_schedule", "save_race_data_to_file",
+    "RaceDatabase", "load_race_schedule", "save_race_data", "save_race_data_to_file",
     "ProfileDatabase", "ProfileManager", "save_profiles_to_code_file",
+    "I18nManager", "SUPPORTED_LOCALES", "get_locale", "set_locale", "tr", "tr_chara", "tr_race",
     "CompatibilitySearcher", "parse_chara_data",
     "THEME_PALETTE", "get_global_stylesheet",
     "AnimatedFlowLayout",
@@ -82,12 +89,12 @@ if __name__ == "__main__":
     if is_reset or is_delete:
         data_dir = get_data_dir()
         if data_dir.exists() and data_dir.is_dir():
-            safe_files = {
+            safe_files = frozenset({
                 "settings.json",
-                "matrix_cache.bin",
+                "matrix_cache.bin",  # 旧バージョンの残存キャッシュ掃除用
                 os.path.basename(FILE_PATH),
-                os.path.basename(FILE_PATH) + ".sha"
-            }
+                os.path.basename(FILE_PATH) + ".sha",
+            })
             # 安全装置: ホワイトリストに含まれるファイルのみ削除
             for f in data_dir.iterdir():
                 if f.is_file() and f.name in safe_files:
