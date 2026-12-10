@@ -1,6 +1,4 @@
-"""Profile Editor Page and Slot Character Selector Dialog for UmaSearch."""
-
-from typing import List, Optional, Set, Tuple
+"""Profile Editor Page and Slot Character Selector Dialog for UmaSearch (Python 3.15+)."""
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
@@ -26,12 +24,12 @@ class ProfileEditorPage(QWidget):
     def __init__(
         self,
         profile_manager: ProfileManager,
-        all_characters: Optional[List[str]] = None,
-        parent=None
+        all_characters: list[str] | None = None,
+        parent=None,
     ):
         super().__init__(parent)
         self.profile_manager = profile_manager
-        self.all_characters: List[str] = list(all_characters) if all_characters else []
+        self.all_characters: list[str] = list(all_characters) if all_characters else []
         self._init_ui()
         if self.all_characters:
             self.refresh_data(self.all_characters)
@@ -116,7 +114,7 @@ class ProfileEditorPage(QWidget):
         self.save_shortcut3.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.save_shortcut3.activated.connect(self.on_save_profile)
 
-    def refresh_data(self, all_characters: Optional[List[str]] = None):
+    def refresh_data(self, all_characters: list[str] | None = None):
         """画面切替時に最新のキャラクターリストとプロファイル設定をリロードする"""
         if all_characters is not None:
             if all_characters != self.all_characters:
@@ -126,7 +124,7 @@ class ProfileEditorPage(QWidget):
         self.profile_manager.reload()
         self._rebuild_profile_combo()
 
-    def _rebuild_profile_combo(self, select_name: Optional[str] = None):
+    def _rebuild_profile_combo(self, select_name: str | None = None):
         current = select_name or self.profile_combo.currentText()
         names = self.profile_manager.get_profile_names()
 
@@ -275,10 +273,10 @@ class SlotSelectorDialog(QDialog):
         self,
         slot_label: str,
         profile_manager: ProfileManager,
-        available_characters: List[str],
-        all_characters: List[str],
-        initial_selected: Optional[List[str]] = None,
-        parent=None
+        available_characters: list[str],
+        all_characters: list[str],
+        initial_selected: list[str] | None = None,
+        parent=None,
     ):
         super().__init__(parent)
         self.setWindowTitle(tr("slot.dialog_title", slot=slot_label))
@@ -292,7 +290,7 @@ class SlotSelectorDialog(QDialog):
         self.initial_selected = set(initial_selected) if initial_selected else set()
 
         # 戻り値: (表示ラベル, 選択された有効キャラクターリスト) / クリア時は ("CLEAR", [])
-        self.result_selection: Optional[Tuple[str, List[str]]] = None
+        self.result_selection: tuple[str, list[str]] | None = None
 
         self._init_ui()
 
@@ -417,7 +415,7 @@ class SlotSelectorDialog(QDialog):
 
         self._update_profile_preview()
 
-    def _get_profile_effective_chars(self) -> List[str]:
+    def _get_profile_effective_chars(self) -> list[str]:
         prof_name = self.profile_combo.currentText().strip()
         if not prof_name:
             return []
@@ -492,9 +490,10 @@ class SlotSelectorDialog(QDialog):
             self.result_selection = (label, effective)
             self.accept()
         else:
+            selected_set = self.custom_check_grid.get_selected_characters()
             selected = [
                 c for c in self.available_characters
-                if c in self.custom_check_grid.get_selected_characters()
+                if c in selected_set
             ]
             if not selected:
                 QMessageBox.warning(

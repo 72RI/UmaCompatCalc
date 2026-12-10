@@ -1,60 +1,64 @@
-"""Race database defining default G1 races and schedule for UmaSearch."""
+"""Race database defining default G1 races and schedule for UmaSearch (Python 3.15+)."""
 
-import ast
-import re
-import shutil
-import sys
 from pathlib import Path
-from typing import Dict, FrozenSet, List, Optional, Set
+import re
+import sys
 
+_GRADE_PATTERN = re.compile(r"^(\w+級)\s*\{")
+_PERIOD_PATTERN = re.compile(r"^(\d+月[前後]半)\s*\{")
+_RACE_NAME_PATTERN = re.compile(r'"([^"]+)"')
+_DEFAULT_G1_RACES_PATTERN = re.compile(
+    r"^    DEFAULT_G1_RACES:[^\n]*=\s*(?:frozendict\(\{[\s\S]*?\n    \}\)|\{[\s\S]*?\n    \})",
+    re.MULTILINE,
+)
 
-DEFAULT_RACE_SCHEDULE: Dict[str, Dict[str, List[str]]] = {
-    "ジュニア級": {
-        "12月前半": ["阪神ジュベナイルフィリーズ", "朝日杯フューチュリティステークス"],
-        "12月後半": ["全日本ジュニア優駿", "ホープフルステークス"],
-    },
-    "クラシック級": {
-        "4月前半": ["皐月賞", "桜花賞"],
-        "5月前半": ["NHKマイルカップ"],
-        "5月後半": ["日本ダービー", "オークス"],
-        "6月前半": ["安田記念（クラシック級）"],
-        "6月後半": ["宝塚記念（クラシック級）"],
-        "7月前半": ["ジャパンダートダービー"],
-        "9月後半": ["スプリンターズステークス（クラシック級）"],
-        "10月前半": ["マイルチャンピオンシップ南部杯（クラシック級）"],
-        "10月後半": ["菊花賞", "秋華賞", "天皇賞（秋）（クラシック級）"],
-        "11月前半": [
+DEFAULT_RACE_SCHEDULE: frozendict[str, frozendict[str, tuple[str, ...]]] = frozendict({
+    "ジュニア級": frozendict({
+        "12月前半": ("阪神ジュベナイルフィリーズ", "朝日杯フューチュリティステークス"),
+        "12月後半": ("全日本ジュニア優駿", "ホープフルステークス"),
+    }),
+    "クラシック級": frozendict({
+        "4月前半": ("皐月賞", "桜花賞"),
+        "5月前半": ("NHKマイルカップ",),
+        "5月後半": ("日本ダービー", "オークス"),
+        "6月前半": ("安田記念（クラシック級）",),
+        "6月後半": ("宝塚記念（クラシック級）",),
+        "7月前半": ("ジャパンダートダービー",),
+        "9月後半": ("スプリンターズステークス（クラシック級）",),
+        "10月前半": ("マイルチャンピオンシップ南部杯（クラシック級）",),
+        "10月後半": ("菊花賞", "秋華賞", "天皇賞（秋）（クラシック級）"),
+        "11月前半": (
             "エリザベス女王杯（クラシック級）",
             "JBCレディスクラシック（クラシック級）",
             "JBCクラシック（クラシック級）",
             "JBCスプリント（クラシック級）",
-        ],
-        "11月後半": ["マイルチャンピオンシップ（クラシック級）", "ジャパンカップ（クラシック級）"],
-        "12月前半": ["チャンピオンズカップ（クラシック級）"],
-        "12月後半": ["有馬記念（クラシック級）", "東京大賞典（クラシック級）"],
-    },
-    "シニア級": {
-        "2月前半": ["川崎記念"],
-        "2月後半": ["フェブラリーステークス"],
-        "3月後半": ["高松宮記念", "大阪杯"],
-        "4月後半": ["天皇賞（春）"],
-        "5月前半": ["ヴィクトリアマイル", "かしわ記念"],
-        "6月前半": ["安田記念（シニア級）"],
-        "6月後半": ["宝塚記念（シニア級）", "帝王賞"],
-        "9月後半": ["スプリンターズステークス（シニア級）"],
-        "10月前半": ["マイルチャンピオンシップ南部杯（シニア級）"],
-        "10月後半": ["天皇賞（秋）（シニア級）"],
-        "11月前半": [
+        ),
+        "11月後半": ("マイルチャンピオンシップ（クラシック級）", "ジャパンカップ（クラシック級）"),
+        "12月前半": ("チャンピオンズカップ（クラシック級）",),
+        "12月後半": ("有馬記念（クラシック級）", "東京大賞典（クラシック級）"),
+    }),
+    "シニア級": frozendict({
+        "2月前半": ("川崎記念",),
+        "2月後半": ("フェブラリーステークス",),
+        "3月後半": ("高松宮記念", "大阪杯"),
+        "4月後半": ("天皇賞（春）",),
+        "5月前半": ("ヴィクトリアマイル", "かしわ記念"),
+        "6月前半": ("安田記念（シニア級）",),
+        "6月後半": ("宝塚記念（シニア級）", "帝王賞"),
+        "9月後半": ("スプリンターズステークス（シニア級）",),
+        "10月前半": ("マイルチャンピオンシップ南部杯（シニア級）",),
+        "10月後半": ("天皇賞（秋）（シニア級）",),
+        "11月前半": (
             "エリザベス女王杯（シニア級）",
             "JBCレディスクラシック（シニア級）",
             "JBCクラシック（シニア級）",
             "JBCスプリント（シニア級）",
-        ],
-        "11月後半": ["マイルチャンピオンシップ（シニア級）", "ジャパンカップ（シニア級）"],
-        "12月前半": ["チャンピオンズカップ（シニア級）"],
-        "12月後半": ["有馬記念（シニア級）", "東京大賞典（シニア級）"],
-    },
-}
+        ),
+        "11月後半": ("マイルチャンピオンシップ（シニア級）", "ジャパンカップ（シニア級）"),
+        "12月前半": ("チャンピオンズカップ（シニア級）",),
+        "12月後半": ("有馬記念（シニア級）", "東京大賞典（シニア級）"),
+    }),
+})
 
 
 def get_race_data_file_path() -> Path:
@@ -62,7 +66,7 @@ def get_race_data_file_path() -> Path:
     return Path(__file__).resolve()
 
 
-def load_race_schedule(file_path: Optional[Path] = None) -> Dict[str, Dict[str, List[str]]]:
+def load_race_schedule(file_path: Path | None = None) -> dict[str, dict[str, list[str]]]:
     """
     parts/racelists_updated.txt をパースして級・時期・レース一覧の階層辞書を返す。
     ファイルが存在しない場合は組み込みの DEFAULT_RACE_SCHEDULE を返す。
@@ -78,9 +82,9 @@ def load_race_schedule(file_path: Optional[Path] = None) -> Dict[str, Dict[str, 
             for grade, periods in DEFAULT_RACE_SCHEDULE.items()
         }
 
-    schedule: Dict[str, Dict[str, List[str]]] = {}
-    current_grade: Optional[str] = None
-    current_period: Optional[str] = None
+    schedule: dict[str, dict[str, list[str]]] = {}
+    current_grade: str | None = None
+    current_period: str | None = None
 
     with open(file_path, "r", encoding="utf-8") as f:
         for line in f:
@@ -88,20 +92,20 @@ def load_race_schedule(file_path: Optional[Path] = None) -> Dict[str, Dict[str, 
             if not line:
                 continue
 
-            grade_match = re.match(r"^(\w+級)\s*\{", line)
+            grade_match = _GRADE_PATTERN.match(line)
             if grade_match:
                 current_grade = grade_match.group(1)
                 schedule[current_grade] = {}
                 continue
 
-            period_match = re.match(r"^(\d+月[前後]半)\s*\{", line)
+            period_match = _PERIOD_PATTERN.match(line)
             if period_match and current_grade:
                 current_period = period_match.group(1)
                 schedule[current_grade][current_period] = []
                 continue
 
             if current_grade and current_period:
-                races = re.findall(r'"([^"]+)"', line)
+                races = _RACE_NAME_PATTERN.findall(line)
                 if races:
                     schedule[current_grade][current_period].extend(races)
 
@@ -115,13 +119,16 @@ def load_race_schedule(file_path: Optional[Path] = None) -> Dict[str, Dict[str, 
 
 
 def save_race_data_to_file(
-    updated_dict: Dict[str, Set[str]],
-    race_data_path: Optional[Path] = None
+    updated_dict: dict[str, set[str]],
+    race_data_path: Path | None = None,
 ) -> None:
     """
     core/race_data.py の DEFAULT_G1_RACES 定義部分を上書き保存する。
     安全のため、.bak バックアップを作成し、ast.parse による構文チェックを行う。
     """
+    import ast  # pylint: disable=import-outside-toplevel
+    import shutil  # pylint: disable=import-outside-toplevel
+
     if race_data_path is None:
         race_data_path = get_race_data_file_path()
 
@@ -131,13 +138,13 @@ def save_race_data_to_file(
     bak_path = race_data_path.with_suffix(".py.bak")
     shutil.copy2(race_data_path, bak_path)
 
-    lines: List[str] = ["    DEFAULT_G1_RACES: Dict[str, FrozenSet[str]] = {"]
+    lines: list[str] = ["    DEFAULT_G1_RACES: frozendict[str, frozenset[str]] = frozendict({"]
     for char_name, races in updated_dict.items():
-        race_list = sorted(list(races))
+        race_list = sorted(races)
         if not race_list:
             lines.append(f'        "{char_name}": frozenset(),')
         else:
-            race_chunks: List[str] = []
+            race_chunks: list[str] = []
             for i in range(0, len(race_list), 4):
                 chunk = [f'"{r}"' for r in race_list[i : i + 4]]
                 race_chunks.append(", ".join(chunk))
@@ -145,43 +152,36 @@ def save_race_data_to_file(
             lines.append(
                 f'        "{char_name}": frozenset({{\n            {joined}\n        }}),'
             )
-    lines.append("    }")
+    lines.append("    })")
     new_block = "\n".join(lines)
 
-    with open(race_data_path, "r", encoding="utf-8") as f:
-        content = f.read()
-
-    pattern = re.compile(
-        r"    DEFAULT_G1_RACES: Dict\[str, FrozenSet\[str\]\] = \{[\s\S]*?\n    \}",
-        re.MULTILINE
-    )
-    if not pattern.search(content):
+    content = race_data_path.read_text(encoding="utf-8")
+    if not _DEFAULT_G1_RACES_PATTERN.search(content):
         raise ValueError("DEFAULT_G1_RACES の定義ブロックが見つかりませんでした。")
 
-    new_content = pattern.sub(new_block, content, count=1)
+    new_content = _DEFAULT_G1_RACES_PATTERN.sub(lambda _: new_block, content, count=1)
 
     try:
         ast.parse(new_content)
     except SyntaxError as e:
         raise ValueError(f"生成されたコードに構文エラーがあります: {e}") from e
 
-    with open(race_data_path, "w", encoding="utf-8") as f:
-        f.write(new_content)
+    race_data_path.write_text(new_content, encoding="utf-8")
 
 
 def save_race_data(
-    updated_dict: Dict[str, Set[str]],
-    race_data_path: Optional[Path] = None
+    updated_dict: dict[str, set[str]],
+    race_data_path: Path | None = None,
 ) -> None:
     """
     G1レースデータを settings.json の 'g1_race_overrides' に保存する。
     開発環境（非コンパイル環境かつ core/race_data.py が存在する場合）では
     ソースコード側の DEFAULT_G1_RACES も併せて更新する。
     """
-    from core.storage import save_settings
+    from core.storage import save_settings  # pylint: disable=import-outside-toplevel
 
     overrides = {
-        char_name: sorted(list(races))
+        char_name: sorted(races)
         for char_name, races in updated_dict.items()
     }
     save_settings({"g1_race_overrides": overrides})
@@ -195,8 +195,8 @@ def save_race_data(
 class RaceDatabase:
     """RaceDatabase Class"""
 
-    # 各ウマ娘が通常育成目標で確定出走するG1レースの集合
-    DEFAULT_G1_RACES: Dict[str, FrozenSet[str]] = {
+    # 各ウマ娘が通常育成目標で確定出走するG1レースの集合（不変定数ブロブ化対応）
+    DEFAULT_G1_RACES: frozendict[str, frozenset[str]] = frozendict({
         "アーモンドアイ": frozenset({
             "オークス", "ジャパンカップ（クラシック級）", "ジャパンカップ（シニア級）", "ヴィクトリアマイル",
             "大阪杯", "天皇賞（秋）（シニア級）", "安田記念（シニア級）", "桜花賞",
@@ -734,21 +734,23 @@ class RaceDatabase:
             "エリザベス女王杯（シニア級）", "オークス", "ジャパンカップ（クラシック級）", "ジャパンカップ（シニア級）",
             "ヴィクトリアマイル", "宝塚記念（シニア級）", "桜花賞", "秋華賞"
         }),
-    }
+    })
 
     @classmethod
-    def reload_from_file(cls, race_data_path: Optional[Path] = None) -> bool:
+    def reload_from_file(cls, race_data_path: Path | None = None) -> bool:
         """
         コード定義 (core/race_data.py) および settings.json の 'g1_race_overrides' から
         最新の DEFAULT_G1_RACES を再読み込みしてクラス変数を更新する。
         QStackedWidget のフレーム切替時や起動時に呼び出される。
         """
-        new_dict: Dict[str, FrozenSet[str]] = dict(_BASE_DEFAULT_G1_RACES)
+        new_dict: dict[str, frozenset[str]] = dict(_BASE_DEFAULT_G1_RACES)
 
         if not (getattr(sys, "frozen", False) or "__compiled__" in globals()):
             if race_data_path is None:
                 race_data_path = get_race_data_file_path()
             if race_data_path.exists():
+                import ast  # pylint: disable=import-outside-toplevel
+
                 try:
                     content = race_data_path.read_text(encoding="utf-8")
                     tree = ast.parse(content)
@@ -765,12 +767,22 @@ class RaceDatabase:
                                         if isinstance(t, ast.Name):
                                             target_name = t.id
                                             value_node = item.value
-                                if target_name == "DEFAULT_G1_RACES" and isinstance(value_node, ast.Dict):
-                                    parsed_dict: Dict[str, FrozenSet[str]] = {}
-                                    for k_node, v_node in zip(value_node.keys, value_node.values):
+                                if target_name != "DEFAULT_G1_RACES" or value_node is None:
+                                    continue
+                                dict_node = value_node
+                                if (
+                                    isinstance(value_node, ast.Call)
+                                    and isinstance(value_node.func, ast.Name)
+                                    and value_node.func.id == "frozendict"
+                                    and value_node.args
+                                ):
+                                    dict_node = value_node.args[0]
+                                if isinstance(dict_node, ast.Dict):
+                                    parsed_dict: dict[str, frozenset[str]] = {}
+                                    for k_node, v_node in zip(dict_node.keys, dict_node.values):
                                         if isinstance(k_node, ast.Constant) and isinstance(k_node.value, str):
                                             char_name = k_node.value
-                                            races: Set[str] = set()
+                                            races: set[str] = set()
                                             if isinstance(v_node, ast.Call) and v_node.args:
                                                 arg0 = v_node.args[0]
                                                 if isinstance(arg0, (ast.Set, ast.List, ast.Tuple)):
@@ -783,7 +795,7 @@ class RaceDatabase:
                 except Exception as e:  # pylint: disable=broad-exception-caught
                     print(f"RaceDatabase のリロード中にエラーが発生しました: {e}")
 
-        from core.storage import load_settings
+        from core.storage import load_settings  # pylint: disable=import-outside-toplevel
 
         settings = load_settings()
         overrides = settings.get("g1_race_overrides")
@@ -791,15 +803,15 @@ class RaceDatabase:
             for char_name, race_list in overrides.items():
                 if isinstance(race_list, list):
                     new_dict[str(char_name)] = frozenset(
-                        str(r).strip() for r in race_list if str(r).strip()
+                        s for r in race_list if (s := str(r).strip())
                     )
 
-        cls.DEFAULT_G1_RACES = new_dict
+        cls.DEFAULT_G1_RACES = frozendict(new_dict)
         return True
 
     @classmethod
     def get_common_race_count(cls, char1: str, char2: str) -> int:
-        """2頭の共通G1レース数を返す"""
+        """2頭の共通G1レース数を返す。"""
         races1 = cls.DEFAULT_G1_RACES.get(char1)
         races2 = cls.DEFAULT_G1_RACES.get(char2)
         if not races1 or not races2:
@@ -808,8 +820,8 @@ class RaceDatabase:
 
     @classmethod
     def get_bonus_score(cls, char1: str, char2: str) -> int:
-        """共通レース数 * 3 点"""
+        """共通レース数 * 3 点。"""
         return cls.get_common_race_count(char1, char2) * 3
 
 
-_BASE_DEFAULT_G1_RACES: Dict[str, FrozenSet[str]] = dict(RaceDatabase.DEFAULT_G1_RACES)
+_BASE_DEFAULT_G1_RACES: frozendict[str, frozenset[str]] = RaceDatabase.DEFAULT_G1_RACES

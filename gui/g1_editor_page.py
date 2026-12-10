@@ -1,7 +1,6 @@
-"""G1 Race Editor Page integrated into the UmaSearch QStackedWidget."""
+"""G1 Race Editor Page integrated into the UmaSearch QStackedWidget (Python 3.15+)."""
 
 from pathlib import Path
-from typing import Dict, List, Optional, Set
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
@@ -18,16 +17,19 @@ from core.race_data import (
 )
 
 
+_TAB_ORDER: tuple[str, str, str] = ("ジュニア級", "クラシック級", "シニア級")
+
+
 class PeriodRaceCard(QFrame):
     """時期ごとのレース選択カード（同時開催レースの排他制御・グレーアウト対応）"""
     selectionChanged = Signal()
 
-    def __init__(self, period_name: str, races: List[str], parent=None):
+    def __init__(self, period_name: str, races: list[str], parent=None):
         super().__init__(parent)
         self.period_name = period_name
         self.races = races
-        self.checkboxes: List[QCheckBox] = []
-        self.checkbox_map: Dict[str, QCheckBox] = {}
+        self.checkboxes: list[QCheckBox] = []
+        self.checkbox_map: dict[str, QCheckBox] = {}
         self._init_ui()
 
     def _init_ui(self):
@@ -76,7 +78,7 @@ class PeriodRaceCard(QFrame):
             cb.blockSignals(False)
         self.selectionChanged.emit()
 
-    def set_selected_races(self, target_races: Set[str]):
+    def set_selected_races(self, target_races: set[str]):
         """指定されたレース集合（内部日本語名）にチェック状態を合わせる"""
         for race, cb in self.checkbox_map.items():
             cb.blockSignals(True)
@@ -85,7 +87,7 @@ class PeriodRaceCard(QFrame):
             cb.blockSignals(False)
         self._update_exclusive_state()
 
-    def get_selected_races(self) -> List[str]:
+    def get_selected_races(self) -> list[str]:
         """現在チェックされているレースの内部名（日本語）を取得"""
         return [race for race, cb in self.checkbox_map.items() if cb.isChecked()]
 
@@ -100,11 +102,11 @@ class GradeTabWidget(QWidget):
     """1つの級（ジュニア級・クラシック級・シニア級）のタブ内コンテンツ"""
     selectionChanged = Signal()
 
-    def __init__(self, grade_name: str, periods_data: Dict[str, List[str]], parent=None):
+    def __init__(self, grade_name: str, periods_data: dict[str, list[str]], parent=None):
         super().__init__(parent)
         self.grade_name = grade_name
         self.periods_data = periods_data
-        self.cards: List[PeriodRaceCard] = []
+        self.cards: list[PeriodRaceCard] = []
         self._init_ui()
 
     def _init_ui(self):
@@ -143,14 +145,14 @@ class GradeTabWidget(QWidget):
         for card in self.cards:
             card.clear_selection()
 
-    def set_selected_races(self, target_races: Set[str]):
+    def set_selected_races(self, target_races: set[str]):
         """この級内の全カードに選択状態を反映"""
         for card in self.cards:
             card.set_selected_races(target_races)
 
-    def get_selected_races(self) -> List[str]:
+    def get_selected_races(self) -> list[str]:
         """この級で選択された全レース名を取得"""
-        races: List[str] = []
+        races: list[str] = []
         for card in self.cards:
             races.extend(card.get_selected_races())
         return races
@@ -172,22 +174,22 @@ class G1RaceEditorPage(QWidget):
 
     def __init__(
         self,
-        all_characters: Optional[List[str]] = None,
-        race_schedule: Optional[Dict[str, Dict[str, List[str]]]] = None,
-        race_data_path: Optional[Path] = None,
-        parent=None
+        all_characters: list[str] | None = None,
+        race_schedule: dict[str, dict[str, list[str]]] | None = None,
+        race_data_path: Path | None = None,
+        parent=None,
     ):
         super().__init__(parent)
-        self.all_characters: List[str] = list(all_characters) if all_characters else []
+        self.all_characters: list[str] = list(all_characters) if all_characters else []
         self.race_schedule = race_schedule if race_schedule is not None else load_race_schedule()
         self.race_data_path = race_data_path if race_data_path is not None else get_race_data_file_path()
 
-        self.current_g1_races: Dict[str, Set[str]] = {
+        self.current_g1_races: dict[str, set[str]] = {
             char: set(races) for char, races in RaceDatabase.DEFAULT_G1_RACES.items()
         }
-        self.remaining_characters: List[str] = []
-        self.tab_widgets: Dict[str, GradeTabWidget] = {}
-        self.tab_grade_order: List[str] = []
+        self.remaining_characters: list[str] = []
+        self.tab_widgets: dict[str, GradeTabWidget] = {}
+        self.tab_grade_order: list[str] = []
 
         self._init_ui()
         if self.all_characters:
@@ -260,8 +262,7 @@ class G1RaceEditorPage(QWidget):
         self.tab_widget = QTabWidget()
         self.tab_widget.setObjectName("GradeTabWidget")
 
-        tab_order = ["ジュニア級", "クラシック級", "シニア級"]
-        for grade_name in tab_order:
+        for grade_name in _TAB_ORDER:
             if grade_name in self.race_schedule:
                 tab_content = GradeTabWidget(
                     grade_name, self.race_schedule[grade_name], self.tab_widget
@@ -337,7 +338,7 @@ class G1RaceEditorPage(QWidget):
                 return c
         return typed
 
-    def refresh_data(self, all_characters: Optional[List[str]] = None):
+    def refresh_data(self, all_characters: list[str] | None = None):
         """
         画面表示時に最新のキャラクター一覧と RaceDatabase をリロードする。
         """
@@ -405,9 +406,9 @@ class G1RaceEditorPage(QWidget):
             tr("g1.progress_badge", remaining=remaining, registered=registered, total=total)
         )
 
-    def get_currently_selected_races_set(self) -> Set[str]:
+    def get_currently_selected_races_set(self) -> set[str]:
         """全タブから選択されたレース名（内部名）を抽出して集合(set)として返す"""
-        all_selected: Set[str] = set()
+        all_selected: set[str] = set()
         for tab in self.tab_widgets.values():
             all_selected.update(tab.get_selected_races())
         return all_selected

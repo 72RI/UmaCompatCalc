@@ -1,13 +1,15 @@
-"""Character profile definition and management for UmaSearch."""
+"""Character profile definition and management for UmaSearch (Python 3.15+)."""
 
-import ast
-import re
-import shutil
-import sys
 from pathlib import Path
-from typing import Dict, FrozenSet, List, Optional, Set
+import re
+import sys
 
 from core.storage import load_settings, save_settings
+
+_DEFAULT_PROFILES_PATTERN = re.compile(
+    r"^    DEFAULT_PROFILES:[^\n]*=\s*(?:frozendict\(\{[\s\S]*?\n    \}\)|\{[\s\S]*?\n    \})",
+    re.MULTILINE,
+)
 
 
 def get_profile_data_file_path() -> Path:
@@ -16,13 +18,16 @@ def get_profile_data_file_path() -> Path:
 
 
 def save_profiles_to_code_file(
-    updated_dict: Dict[str, Set[str]],
-    profile_data_path: Optional[Path] = None
+    updated_dict: dict[str, set[str]],
+    profile_data_path: Path | None = None,
 ) -> None:
     """
     core/profile_data.py の DEFAULT_PROFILES 定義部分を上書き保存する。
     安全のため、.bak バックアップを作成し、ast.parse による構文チェックを行う。
     """
+    import ast  # pylint: disable=import-outside-toplevel
+    import shutil  # pylint: disable=import-outside-toplevel
+
     if profile_data_path is None:
         profile_data_path = get_profile_data_file_path()
 
@@ -32,13 +37,13 @@ def save_profiles_to_code_file(
     bak_path = profile_data_path.with_suffix(".py.bak")
     shutil.copy2(profile_data_path, bak_path)
 
-    lines: List[str] = ["    DEFAULT_PROFILES: Dict[str, FrozenSet[str]] = {"]
+    lines: list[str] = ["    DEFAULT_PROFILES: frozendict[str, frozenset[str]] = frozendict({"]
     for prof_name, chars in updated_dict.items():
-        char_list = sorted(list(chars))
+        char_list = sorted(chars)
         if not char_list:
             lines.append(f'        "{prof_name}": frozenset(),')
         else:
-            chunks: List[str] = []
+            chunks: list[str] = []
             for i in range(0, len(char_list), 4):
                 chunk = [f'"{c}"' for c in char_list[i : i + 4]]
                 chunks.append(", ".join(chunk))
@@ -46,41 +51,34 @@ def save_profiles_to_code_file(
             lines.append(
                 f'        "{prof_name}": frozenset({{\n            {joined}\n        }}),'
             )
-    lines.append("    }")
+    lines.append("    })")
     new_block = "\n".join(lines)
 
-    with open(profile_data_path, "r", encoding="utf-8") as f:
-        content = f.read()
-
-    pattern = re.compile(
-        r"    DEFAULT_PROFILES: Dict\[str, FrozenSet\[str\]\] = \{[\s\S]*?\n    \}",
-        re.MULTILINE
-    )
-    if not pattern.search(content):
+    content = profile_data_path.read_text(encoding="utf-8")
+    if not _DEFAULT_PROFILES_PATTERN.search(content):
         raise ValueError("DEFAULT_PROFILES の定義ブロックが見つかりませんでした。")
 
-    new_content = pattern.sub(new_block, content, count=1)
+    new_content = _DEFAULT_PROFILES_PATTERN.sub(lambda _: new_block, content, count=1)
 
     try:
         ast.parse(new_content)
     except SyntaxError as e:
         raise ValueError(f"生成されたコードに構文エラーがあります: {e}") from e
 
-    with open(profile_data_path, "w", encoding="utf-8") as f:
-        f.write(new_content)
+    profile_data_path.write_text(new_content, encoding="utf-8")
 
 
 class ProfileDatabase:
-    """コード内デフォルトプロファイル定義を保持するクラス"""
+    """コード内デフォルトプロファイル定義を保持するクラス。"""
 
-    # コード内で定義するデフォルトのプロファイル辞書
+    # コード内で定義するデフォルトのプロファイル辞書（不変定数ブロブ化対応）
     # { "プロファイル名": frozenset({"キャラ名1", "キャラ名2", ...}) }
-    DEFAULT_PROFILES: Dict[str, FrozenSet[str]] = {
+    DEFAULT_PROFILES: frozendict[str, frozenset[str]] = frozendict({
         "未所持・除外デフォルト": frozenset(),
-    }
+    })
 
     @classmethod
-    def reload_from_code_file(cls, profile_data_path: Optional[Path] = None) -> bool:
+    def reload_from_code_file(cls, profile_data_path: Path | None = None) -> bool:
         """
         core/profile_data.py から DEFAULT_PROFILES を再読み込みしてクラス変数を更新する。
         Nuitka 等でコンパイルされたバイナリ環境ではスキップする。
@@ -91,6 +89,8 @@ class ProfileDatabase:
             profile_data_path = get_profile_data_file_path()
         if not profile_data_path.exists():
             return False
+
+        import ast  # pylint: disable=import-outside-toplevel
 
         try:
             content = profile_data_path.read_text(encoding="utf-8")
@@ -108,12 +108,22 @@ class ProfileDatabase:
                                 if isinstance(t, ast.Name):
                                     target_name = t.id
                                     value_node = item.value
-                        if target_name == "DEFAULT_PROFILES" and isinstance(value_node, ast.Dict):
-                            new_dict: Dict[str, FrozenSet[str]] = {}
-                            for k_node, v_node in zip(value_node.keys, value_node.values):
+                        if target_name != "DEFAULT_PROFILES" or value_node is None:
+                            continue
+                        dict_node = value_node
+                        if (
+                            isinstance(value_node, ast.Call)
+                            and isinstance(value_node.func, ast.Name)
+                            and value_node.func.id == "frozendict"
+                            and value_node.args
+                        ):
+                            dict_node = value_node.args[0]
+                        if isinstance(dict_node, ast.Dict):
+                            new_dict: dict[str, frozenset[str]] = {}
+                            for k_node, v_node in zip(dict_node.keys, dict_node.values):
                                 if isinstance(k_node, ast.Constant) and isinstance(k_node.value, str):
                                     prof_name = k_node.value
-                                    chars: Set[str] = set()
+                                    chars: set[str] = set()
                                     if isinstance(v_node, ast.Call) and v_node.args:
                                         arg0 = v_node.args[0]
                                         if isinstance(arg0, (ast.Set, ast.List, ast.Tuple)):
@@ -121,7 +131,7 @@ class ProfileDatabase:
                                                 if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
                                                     chars.add(elt.value)
                                     new_dict[prof_name] = frozenset(chars)
-                            cls.DEFAULT_PROFILES = new_dict
+                            cls.DEFAULT_PROFILES = frozendict(new_dict)
                             return True
         except Exception as e:  # pylint: disable=broad-exception-caught
             print(f"ProfileDatabase のリロード中にエラーが発生しました: {e}")
@@ -135,8 +145,8 @@ class ProfileManager:
     """
 
     def __init__(self):
-        self.profiles: Dict[str, Set[str]] = {}
-        self.active_exclude_profile: Optional[str] = None
+        self.profiles: dict[str, set[str]] = {}
+        self.active_exclude_profile: str | None = None
         self.reload()
 
     def reload(self) -> None:
@@ -150,7 +160,7 @@ class ProfileManager:
         deleted_defaults = set(settings.get("deleted_default_profiles", []))
         user_profiles = settings.get("profiles", {})
 
-        merged: Dict[str, Set[str]] = {}
+        merged: dict[str, set[str]] = {}
         for name, chars in ProfileDatabase.DEFAULT_PROFILES.items():
             if name not in deleted_defaults:
                 merged[name] = set(chars)
@@ -158,7 +168,7 @@ class ProfileManager:
         if isinstance(user_profiles, dict):
             for name, char_list in user_profiles.items():
                 if isinstance(char_list, list):
-                    merged[name] = {str(c).strip() for c in char_list if str(c).strip()}
+                    merged[name] = {s for c in char_list if (s := str(c).strip())}
 
         if not merged:
             merged["未所持・除外デフォルト"] = set()
@@ -170,15 +180,15 @@ class ProfileManager:
         else:
             self.active_exclude_profile = None
 
-    def get_profile_names(self) -> List[str]:
+    def get_profile_names(self) -> list[str]:
         """定義されているプロファイル名の一覧を返す。"""
         return list(self.profiles.keys())
 
-    def get_profile(self, name: str) -> Set[str]:
+    def get_profile(self, name: str) -> set[str]:
         """指定プロファイルのキャラクター集合のコピーを返す。"""
         return set(self.profiles.get(name, set()))
 
-    def save_profile(self, name: str, chars: Set[str]) -> None:
+    def save_profile(self, name: str, chars: set[str]) -> None:
         """プロファイルを保存して settings.json を更新する。"""
         clean_name = name.strip()
         if not clean_name:
@@ -206,11 +216,11 @@ class ProfileManager:
             deleted_defaults.discard("未所持・除外デフォルト")
 
         user_profiles_serializable = {
-            k: sorted(list(v)) for k, v in self.profiles.items()
+            k: sorted(v) for k, v in self.profiles.items()
         }
         save_settings({
             "profiles": user_profiles_serializable,
-            "deleted_default_profiles": sorted(list(deleted_defaults)),
+            "deleted_default_profiles": sorted(deleted_defaults),
             "active_exclude_profile": self.active_exclude_profile,
         })
         return True
@@ -236,36 +246,34 @@ class ProfileManager:
             self.active_exclude_profile = clean_new
 
         user_profiles_serializable = {
-            k: sorted(list(v)) for k, v in self.profiles.items()
+            k: sorted(v) for k, v in self.profiles.items()
         }
         save_settings({
             "profiles": user_profiles_serializable,
-            "deleted_default_profiles": sorted(list(deleted_defaults)),
+            "deleted_default_profiles": sorted(deleted_defaults),
             "active_exclude_profile": self.active_exclude_profile,
         })
         return True
 
-    def set_active_exclude_profile(self, name: Optional[str]) -> None:
+    def set_active_exclude_profile(self, name: str | None) -> None:
         """グローバル除外として使用するアクティブプロファイルを設定・保存する。"""
         if name is not None and name not in self.profiles:
             name = None
         self.active_exclude_profile = name
         save_settings({"active_exclude_profile": self.active_exclude_profile})
 
-    def append_characters_to_profile(self, name: str, characters: List[str]) -> int:
+    def append_characters_to_profile(self, name: str, characters: list[str]) -> int:
         """指定プロファイルにキャラクターリストを追記し、新規追加された人数を返す。"""
         existing = self.profiles.get(name, set())
         before_count = len(existing)
-        updated = set(existing) | {c.strip() for c in characters if c.strip()}
+        updated = set(existing) | {s for c in characters if (s := c.strip())}
         added_count = len(updated) - before_count
         self.profiles[name] = updated
         self._persist_to_settings()
         return added_count
 
-    def export_all_to_code_file(self, profile_data_path: Optional[Path] = None) -> None:
-        """
-        現在の全プロファイルを core/profile_data.py の DEFAULT_PROFILES として書き出す。
-        """
+    def export_all_to_code_file(self, profile_data_path: Path | None = None) -> None:
+        """現在の全プロファイルを core/profile_data.py の DEFAULT_PROFILES として書き出す。"""
         save_profiles_to_code_file(self.profiles, profile_data_path)
         ProfileDatabase.reload_from_code_file(profile_data_path)
         save_settings({"deleted_default_profiles": []})
@@ -278,10 +286,10 @@ class ProfileManager:
             deleted_defaults.discard(k)
 
         user_profiles_serializable = {
-            k: sorted(list(v)) for k, v in self.profiles.items()
+            k: sorted(v) for k, v in self.profiles.items()
         }
         save_settings({
             "profiles": user_profiles_serializable,
-            "deleted_default_profiles": sorted(list(deleted_defaults)),
+            "deleted_default_profiles": sorted(deleted_defaults),
             "active_exclude_profile": self.active_exclude_profile,
         })

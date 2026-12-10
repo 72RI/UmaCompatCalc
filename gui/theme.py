@@ -1,7 +1,9 @@
-"""Theme palette and QSS stylesheet generator."""
+"""Theme palette and QSS stylesheet generator (Python 3.15+)."""
 
-THEME_PALETTE = {
-    "light": {
+from functools import lru_cache
+
+THEME_PALETTE: frozendict[str, frozendict[str, str]] = frozendict({
+    "light": frozendict({
         "bg_main": "#FFE97F",
         "bg_base": "#f5f5f5",
         "text_main": "#000000",
@@ -26,8 +28,8 @@ THEME_PALETTE = {
         "border_toggle_checked": "#0097a7",
         "bg_toggle_checked_hover": "#a3dce3",
         "bg_popup_btn": "#eeeeee",
-    },
-    "dark": {
+    }),
+    "dark": frozendict({
         "bg_main": "#2b2b2b",
         "bg_base": "#121212",
         "text_main": "#e0e0e0",
@@ -52,9 +54,11 @@ THEME_PALETTE = {
         "border_toggle_checked": "#00838f",
         "bg_toggle_checked_hover": "#006064",
         "bg_popup_btn": "#333333",
-    }
-}
+    }),
+})
 
+
+@lru_cache(maxsize=2)
 def get_global_stylesheet(is_dark: bool) -> str:
     """get_global_stylesheet function"""
     p = THEME_PALETTE["dark" if is_dark else "light"]

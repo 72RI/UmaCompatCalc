@@ -1,27 +1,25 @@
-"""Internationalization (i18n) foundation for UmaSearch (ja / en / zh)."""
+"""Internationalization (i18n) foundation for UmaSearch (ja / en / zh, Python 3.15+)."""
 
 import json
-import urllib.parse
-import urllib.request
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from core.constants import IS_OFFLINE
 from core.storage import get_data_dir, load_settings, save_settings
 
 DEFAULT_LOCALE = "ja"
 
-SUPPORTED_LOCALES: Dict[str, str] = {
+SUPPORTED_LOCALES: frozendict[str, str] = frozendict({
     "ja": "日本語",
     "en": "English",
     "zh": "中文",
-}
+})
 
-LOCALE_INDEX: Dict[str, int] = {
+LOCALE_INDEX: frozendict[str, int] = frozendict({
     "ja": 0,
     "en": 1,
     "zh": 2,
-}
+})
 
 # 将来リモートリポジトリ公開時に翻訳JSONを同期するための設定テンプレート
 LOCALE_REPO_OWNER = "YOUR_GITHUB_OWNER"
@@ -36,7 +34,7 @@ LOCALE_REMOTE_DIR = "locales"
 # 未翻訳箇所は "" にしておくと自動的に locale_ja (index 0) にフォールバックする
 # ==============================================================================
 
-UI_STRINGS: Dict[str, Tuple[str, str, str]] = {
+UI_STRINGS: frozendict[str, tuple[str, str, str]] = frozendict({
     # ウィンドウタイトル
     "app.title": ("UmaSearch GUI版", "UmaSearch GUI", "UmaSearch GUI版"),
     "app.title_g1": ("UmaSearch GUI版 - G1レースボーナス編集", "UmaSearch GUI - G1 Race Bonus Editor", "UmaSearch GUI版 - G1赛事加成编辑"),
@@ -92,9 +90,6 @@ UI_STRINGS: Dict[str, Tuple[str, str, str]] = {
     # トースト・通知
     "toast.startup": ("起動処理を開始します...", "", ""),
     "toast.fetching_source": ("ローカルにファイルが存在しません \n GitHubから取得します", "", ""),
-    "toast.building_cache": ("キャッシュを構築しています...", "", ""),
-    "toast.updating_cache": ("キャッシュ形式を更新しています...", "", ""),
-    "toast.cache_error": ("キャッシュの読み込み中にエラーが発生しました: {error}", "", ""),
     "toast.compat_updated": ("相性データが更新されました:\n{names}", "", ""),
     "toast.new_chara_added": ("新キャラクターが追加されました:\n{names}", "", ""),
     "toast.add_to_exclude": ("除外プロファイルに追加", "", ""),
@@ -206,7 +201,7 @@ UI_STRINGS: Dict[str, Tuple[str, str, str]] = {
     "slot.warn_no_profile": ("プロファイルが選択されていません。", "", ""),
     "slot.warn_zero_candidates": ("対象となる有効なキャラクターが0人のため適用できません。", "", ""),
     "slot.warn_zero_checked": ("キャラクターが1人もチェックされていません。", "", ""),
-}
+})
 
 
 # ==============================================================================
@@ -215,20 +210,20 @@ UI_STRINGS: Dict[str, Tuple[str, str, str]] = {
 # 内部IDとしては日本語原語をそのまま保持し、GUI表示時のみ変換する。
 # ==============================================================================
 
-DATA_STRINGS: Dict[str, Dict[str, Tuple[str, str, str]]] = {
-    "chara": {
+DATA_STRINGS: frozendict[str, frozendict[str, tuple[str, str, str]]] = frozendict({
+    "chara": frozendict({
         # 例: "スペシャルウィーク": ("スペシャルウィーク", "Special Week", "特别周"),
-    },
-    "race": {
+    }),
+    "race": frozendict({
         # 例: "日本ダービー": ("日本ダービー", "Tokyo Yushun (Japanese Derby)", "日本德比"),
-    },
-    "grade": {
+    }),
+    "grade": frozendict({
         "ジュニア級": ("ジュニア級", "Junior", "初级"),
         "クラシック級": ("クラシック級", "Classic", "经典级"),
         "シニア級": ("シニア級", "Senior", "资深级"),
-    },
-    "period": {},
-    "kana_row": {
+    }),
+    "period": frozendict(),
+    "kana_row": frozendict({
         "ア行": ("ア行", "A-row", "ア行"),
         "カ行": ("カ行", "Ka-row", "カ行"),
         "サ行": ("サ行", "Sa-row", "サ行"),
@@ -239,8 +234,8 @@ DATA_STRINGS: Dict[str, Dict[str, Tuple[str, str, str]]] = {
         "ヤ行": ("ヤ行", "Ya-row", "ヤ行"),
         "ラ行": ("ラ行", "Ra-row", "ラ行"),
         "ワ行・他": ("ワ行・他", "Wa / Other", "ワ行・其他"),
-    },
-}
+    }),
+})
 
 
 class I18nManager:
@@ -252,8 +247,8 @@ class I18nManager:
     def __init__(self):
         self.current_locale: str = DEFAULT_LOCALE
         # 外部JSONから読み込まれた言語別オーバーライド辞書
-        self._json_ui_overrides: Dict[str, Dict[str, str]] = {}
-        self._json_data_overrides: Dict[str, Dict[str, Dict[str, str]]] = {}
+        self._json_ui_overrides: dict[str, dict[str, str]] = {}
+        self._json_data_overrides: dict[str, dict[str, dict[str, str]]] = {}
 
     def get_locales_dir(self) -> Path:
         """ローカル翻訳JSONの保存ディレクトリ (<AppData>/Local/UmaSearch/locales) を返す。"""
@@ -315,7 +310,7 @@ class I18nManager:
                     self._json_ui_overrides[locale_code] = {
                         str(k): str(v) for k, v in ui_part.items() if v
                     }
-                data_part: Dict[str, Dict[str, str]] = {}
+                data_part: dict[str, dict[str, str]] = {}
                 for cat in ("chara", "race", "grade", "period", "kana_row"):
                     cat_dict = raw.get(cat)
                     if isinstance(cat_dict, dict):
@@ -348,7 +343,10 @@ class I18nManager:
 
         # ----------------------------------------------------------------------
         # TODO: リポジトリ公開時に以下のブロックのコメントアウトを解除してください
+        #       （通信直前で urllib.parse / urllib.request を遅延インポートすること）
         # ----------------------------------------------------------------------
+        # import urllib.parse
+        # import urllib.request
         # _ = (force, local_json_path, sha_path, remote_file_path)
         # try:
         #     api_url = f"https://api.github.com/repos/{LOCALE_REPO_OWNER}/{LOCALE_REPO_NAME}/commits"
@@ -392,7 +390,7 @@ class I18nManager:
         #     return False
         # ----------------------------------------------------------------------
 
-        _ = (force, local_json_path, sha_path, remote_file_path, urllib.request, urllib.parse)
+        _ = (force, local_json_path, sha_path, remote_file_path)
         return False
 
     def tr(self, key: str, **kwargs: Any) -> str:
@@ -401,7 +399,7 @@ class I18nManager:
         優先順: 外部JSONオーバーライド -> 組み込みUI辞書(現在言語) -> 組み込みUI辞書(ja) -> key
         """
         locale = self.current_locale
-        text: Optional[str] = None
+        text: str | None = None
 
         json_ui = self._json_ui_overrides.get(locale)
         if json_ui and key in json_ui and json_ui[key]:

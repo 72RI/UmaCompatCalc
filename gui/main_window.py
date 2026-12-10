@@ -1,9 +1,8 @@
 # pylint: disable=invalid-name
-"""Main application window for UmaSearch."""
+"""Main application window for UmaSearch (Python 3.15+)."""
 
-import sys
 from os.path import basename
-from typing import List, Dict, Optional, Tuple
+import sys
 from traceback import print_exception
 
 from PySide6.QtCore import Qt, QTimer
@@ -20,8 +19,7 @@ from core.i18n import (
 )
 from core.puzzle import PuzzleStructure
 from core.storage import (
-    get_data_dir, _get_cache_file, load_settings, save_settings, update_file,
-    UpdateResult
+    get_data_dir, load_settings, save_settings, update_file, UpdateResult
 )
 from core.searcher import CompatibilitySearcher
 from core.profile_data import ProfileManager
@@ -33,6 +31,21 @@ from gui.stream import EmittingStream
 from gui.worker import SearchWorker
 from gui.g1_editor_page import G1RaceEditorPage
 from gui.profile_editor_page import ProfileEditorPage, SlotSelectorDialog
+
+_ROLE_KEYS: tuple[str, str, str] = (
+    "search.role_child",
+    "search.role_parent",
+    "search.role_grandparent",
+)
+
+_SLOT_NAME_KEYS: frozendict[tuple[int, int], str] = frozendict({
+    (0, 1): "search.slot_name_p1",
+    (2, 1): "search.slot_name_p2",
+    (0, 2): "search.slot_name_g1",
+    (1, 2): "search.slot_name_g2",
+    (2, 2): "search.slot_name_g3",
+    (3, 2): "search.slot_name_g4",
+})
 
 
 class MainWindow(QMainWindow):
@@ -56,8 +69,10 @@ class MainWindow(QMainWindow):
         self._startup_toast_shown = False
         self._search_thread = None
         self._is_processing = False
-        self.searcher: Optional[CompatibilitySearcher] = None
+        self.searcher: CompatibilitySearcher | None = None
         self.profile_manager = ProfileManager()
+        self.g1_editor_page: G1RaceEditorPage | None = None
+        self.profile_editor_page: ProfileEditorPage | None = None
         self._expand_warned = False
 
         self._init_menu_bar()
@@ -142,7 +157,7 @@ class MainWindow(QMainWindow):
         self.language_menu = self.options_menu.addMenu(tr("menu.language"))
         self.language_action_group = QActionGroup(self)
         self.language_action_group.setExclusive(True)
-        self.language_actions: Dict[str, QAction] = {}
+        self.language_actions: dict[str, QAction] = {}
         current_locale = get_locale()
         for lang_code, lang_label in SUPPORTED_LOCALES.items():
             lang_action = QAction(lang_label, self)
@@ -173,26 +188,54 @@ class MainWindow(QMainWindow):
         self._init_search_page_ui(self.search_page)
         self.stacked_widget.addWidget(self.search_page)
 
-        # Page 1: G1レースボーナス編集画面
-        self.g1_editor_page = G1RaceEditorPage(parent=self.stacked_widget)
-        self.g1_editor_page.backRequested.connect(lambda: self.switch_page(self.PAGE_SEARCH))
-        self.g1_editor_page.toastRequested.connect(
-            lambda msg, dur: self.toast_manager.show_toast(msg, duration=dur)
-        )
-        self.stacked_widget.addWidget(self.g1_editor_page)
-
-        # Page 2: キャラクタープロファイル編集画面
-        self.profile_editor_page = ProfileEditorPage(
-            profile_manager=self.profile_manager,
-            parent=self.stacked_widget
-        )
-        self.profile_editor_page.backRequested.connect(lambda: self.switch_page(self.PAGE_SEARCH))
-        self.profile_editor_page.toastRequested.connect(
-            lambda msg, dur: self.toast_manager.show_toast(msg, duration=dur)
-        )
-        self.stacked_widget.addWidget(self.profile_editor_page)
+        # Page 1 / Page 2: 起動高速化のため初回画面遷移時に遅延構築するプレースホルダを配置
+        self.stacked_widget.addWidget(QWidget(self.stacked_widget))
+        self.stacked_widget.addWidget(QWidget(self.stacked_widget))
 
         self.stacked_widget.currentChanged.connect(self._on_page_changed)
+
+    def _ensure_g1_editor_page(self) -> G1RaceEditorPage:
+        """Page 1 (G1レースボーナス編集画面) を初回アクセス時に遅延構築する。"""
+        if self.g1_editor_page is None:
+            page = G1RaceEditorPage(parent=self.stacked_widget)
+            page.backRequested.connect(lambda: self.switch_page(self.PAGE_SEARCH))
+            page.toastRequested.connect(
+                lambda msg, dur: self.toast_manager.show_toast(msg, duration=dur)
+            )
+            cur = self.stacked_widget.currentIndex()
+            self.stacked_widget.blockSignals(True)
+            placeholder = self.stacked_widget.widget(self.PAGE_G1_EDITOR)
+            self.stacked_widget.removeWidget(placeholder)
+            if placeholder is not None:
+                placeholder.deleteLater()
+            self.stacked_widget.insertWidget(self.PAGE_G1_EDITOR, page)
+            self.stacked_widget.setCurrentIndex(cur)
+            self.stacked_widget.blockSignals(False)
+            self.g1_editor_page = page
+        return self.g1_editor_page
+
+    def _ensure_profile_editor_page(self) -> ProfileEditorPage:
+        """Page 2 (キャラクタープロファイル編集画面) を初回アクセス時に遅延構築する。"""
+        if self.profile_editor_page is None:
+            page = ProfileEditorPage(
+                profile_manager=self.profile_manager,
+                parent=self.stacked_widget,
+            )
+            page.backRequested.connect(lambda: self.switch_page(self.PAGE_SEARCH))
+            page.toastRequested.connect(
+                lambda msg, dur: self.toast_manager.show_toast(msg, duration=dur)
+            )
+            cur = self.stacked_widget.currentIndex()
+            self.stacked_widget.blockSignals(True)
+            placeholder = self.stacked_widget.widget(self.PAGE_PROFILE_EDITOR)
+            self.stacked_widget.removeWidget(placeholder)
+            if placeholder is not None:
+                placeholder.deleteLater()
+            self.stacked_widget.insertWidget(self.PAGE_PROFILE_EDITOR, page)
+            self.stacked_widget.setCurrentIndex(cur)
+            self.stacked_widget.blockSignals(False)
+            self.profile_editor_page = page
+        return self.profile_editor_page
 
     def _init_search_page_ui(self, page_widget: QWidget):
         """Page 0: 継承探索画面のUI構築"""
@@ -214,10 +257,9 @@ class MainWindow(QMainWindow):
         grid_4x3.setColumnStretch(1, 1)
         grid_4x3.setColumnStretch(2, 1)
         self.base_characters = [tr("common.unselected"), "A", "B", "C", "D"]
-        self.combo_box_map: Dict[Tuple[int, int], QComboBox] = {}
-        self.cell_role_labels: Dict[Tuple[int, int], Tuple[QLabel, int]] = {}
-        self.slot_ref_buttons: List[QPushButton] = []
-        role_keys = ["search.role_child", "search.role_parent", "search.role_grandparent"]
+        self.combo_box_map: dict[tuple[int, int], QComboBox] = {}
+        self.cell_role_labels: dict[tuple[int, int], tuple[QLabel, int]] = {}
+        self.slot_ref_buttons: list[QPushButton] = []
 
         for row in range(4):
             for col in range(3):
@@ -227,7 +269,7 @@ class MainWindow(QMainWindow):
                 cell_layout = QHBoxLayout(cell_widget)
                 cell_layout.setContentsMargins(0, 0, 0, 0)
                 cell_layout.setSpacing(2)
-                label = QLabel(tr(role_keys[col]))
+                label = QLabel(tr(_ROLE_KEYS[col]))
                 label.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
                 self.cell_role_labels[(row, col)] = (label, col)
@@ -380,9 +422,8 @@ class MainWindow(QMainWindow):
             action.setChecked(lc == current_locale)
 
         # 継承探索画面
-        role_keys = ["search.role_child", "search.role_parent", "search.role_grandparent"]
         for (label, col) in self.cell_role_labels.values():
-            label.setText(tr(role_keys[col]))
+            label.setText(tr(_ROLE_KEYS[col]))
         for btn in self.slot_ref_buttons:
             btn.setToolTip(tr("search.slot_btn_tip"))
 
@@ -413,9 +454,11 @@ class MainWindow(QMainWindow):
             if isinstance(widget, ClickableBox):
                 widget.retranslate_ui()
 
-        # 他ページ・オーバーレイ
-        self.g1_editor_page.retranslate_ui()
-        self.profile_editor_page.retranslate_ui()
+        # 他ページ・オーバーレイ（遅延構築済みのページのみ再翻訳）
+        if self.g1_editor_page is not None:
+            self.g1_editor_page.retranslate_ui()
+        if self.profile_editor_page is not None:
+            self.profile_editor_page.retranslate_ui()
         self.lightbox.retranslate_ui()
 
     def switch_page(self, page_index: int):
@@ -424,6 +467,10 @@ class MainWindow(QMainWindow):
             self.toast_manager.show_toast(tr("common.not_initialized"), duration=3000)
             self.show_search_action.setChecked(True)
             return
+        if page_index == self.PAGE_G1_EDITOR:
+            self._ensure_g1_editor_page()
+        elif page_index == self.PAGE_PROFILE_EDITOR:
+            self._ensure_profile_editor_page()
         self.stacked_widget.setCurrentIndex(page_index)
 
     def _on_page_changed(self, page_index: int):
@@ -441,12 +488,12 @@ class MainWindow(QMainWindow):
             self.show_g1_editor_action.setChecked(True)
             self.setWindowTitle(tr("app.title_g1"))
             chars = self.searcher.characters if self.searcher else []
-            self.g1_editor_page.refresh_data(chars)
+            self._ensure_g1_editor_page().refresh_data(chars)
         elif page_index == self.PAGE_PROFILE_EDITOR:
             self.show_profile_editor_action.setChecked(True)
             self.setWindowTitle(tr("app.title_profile"))
             chars = self.searcher.characters if self.searcher else []
-            self.profile_editor_page.refresh_data(chars)
+            self._ensure_profile_editor_page().refresh_data(chars)
 
     def _reload_all_into_search_page(self):
         """
@@ -600,15 +647,16 @@ class MainWindow(QMainWindow):
         if isinstance(qapp, QApplication):
             qapp.setStyleSheet(stylesheet)
 
-    def _get_combo_char_key(self, combo: QComboBox) -> Optional[str]:
-        """コンボボックスの現在選択から単一キャラクターの内部名（日本語）を返す"""
+    def _get_combo_char_key(self, combo: QComboBox) -> str | None:
+        """コンボボックスの現在選択から単一キャラクターの内部名（日本語）を O(1) で返す"""
         if not self.searcher:
             return None
+        valid_chars = self.searcher.char_to_index
         data = combo.currentData()
-        if isinstance(data, str) and data in self.searcher.characters:
+        if isinstance(data, str) and data in valid_chars:
             return data
         text = combo.currentText()
-        if text in self.searcher.characters:
+        if text in valid_chars:
             return text
         return None
 
@@ -671,15 +719,7 @@ class MainWindow(QMainWindow):
 
         self.profile_manager.reload()
         available_chars = self.searcher.get_available_characters()
-        slot_name_keys = {
-            (0, 1): "search.slot_name_p1",
-            (2, 1): "search.slot_name_p2",
-            (0, 2): "search.slot_name_g1",
-            (1, 2): "search.slot_name_g2",
-            (2, 2): "search.slot_name_g3",
-            (3, 2): "search.slot_name_g4",
-        }
-        key = slot_name_keys.get((row, col))
+        key = _SLOT_NAME_KEYS.get((row, col))
         slot_label = tr(key) if key else tr("search.slot_name_fallback", row=row, col=col)
 
         current_data = combo_box.currentData()
@@ -794,7 +834,7 @@ class MainWindow(QMainWindow):
         self.submit_btn.setText(tr("search.submit"))
         self.update_submit_button_state()
 
-    def _generate_results_new(self, results: List[Dict], max_display: int = 10):
+    def _generate_results_new(self, results: list[dict], max_display: int = 10):
         """_generate_results_new function"""
         if not results:
             self.toast_manager.show_toast(tr("toast.no_results"), duration=3000)
@@ -844,39 +884,21 @@ class MainWindow(QMainWindow):
             update_result = update_file(local_file, sha_file, force=True)
         else:
             update_result = update_file(local_file, sha_file)
-        is_updated = bool(update_result)
         try:
             self.searcher = CompatibilitySearcher(str(local_file))
         except (FileNotFoundError, ValueError, RuntimeError) as e:
             self.toast_manager.show_toast(tr("toast.stderr", text=e), duration=5000)
             return
-        except Exception as e: # pylint: disable=broad-exception-caught
+        except Exception as e:  # pylint: disable=broad-exception-caught
             self.toast_manager.show_toast(tr("toast.stderr", text=e), duration=5000)
             return
-        cache_file = _get_cache_file()
+
         settings = load_settings()
         use_race_bonus = settings.get("use_race_bonus", False)
         self.race_bonus_action.blockSignals(True)
         self.race_bonus_action.setChecked(use_race_bonus)
         self.race_bonus_action.blockSignals(False)
         self.searcher.set_use_race_bonus(use_race_bonus)
-        if is_updated or not cache_file.exists():
-            self.toast_manager.show_toast(tr("toast.building_cache"), duration=2000)
-            QApplication.processEvents()
-            self.searcher.build_and_save_matrix(str(cache_file))
-            self.searcher.load_matrix(str(cache_file))
-        elif cache_file.exists():
-            try:
-                if not self.searcher.load_matrix(str(cache_file)):
-                    self.toast_manager.show_toast(tr("toast.updating_cache"), duration=2000)
-                    QApplication.processEvents()
-                    self.searcher.build_and_save_matrix(str(cache_file))
-                    self.searcher.load_matrix(str(cache_file))
-            except Exception as e: # pylint: disable=broad-exception-caught
-                self.toast_manager.show_toast(
-                    tr("toast.cache_error", error=e), duration=5000
-                )
-                return
 
         if update_result.updated_characters:
             names = ", ".join(tr_chara(c) for c in update_result.updated_characters)
@@ -1011,7 +1033,6 @@ class MainWindow(QMainWindow):
         """起動時のレースデータ・プロファイル反映とメニュー・コンボボックス初期化"""
         if self.searcher:
             self.searcher.reload_race_data()
-        self.profile_manager.reload()
         self._apply_active_profile_to_searcher(show_toast=True)
         self._rebuild_exclude_profile_menu()
         self._update_combo_boxes()
