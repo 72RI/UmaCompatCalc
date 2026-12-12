@@ -1,0 +1,398 @@
+import "fake-indexeddb/auto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { DEFAULT_G1_RACES, getKanaRow, groupCharactersByKana } from "../src/data";
+import { EngineClient } from "../src/engine";
+import { I18nService } from "../src/i18n";
+import {
+  AppController,
+  StorageAdapter,
+  decodeProfileShareCode,
+  decodeSearchStateFromHash,
+  encodeProfileShareCode,
+  encodeSearchStateToHash,
+  exportBackupJson,
+  importBackupJson,
+  type UserStoreV1,
+} from "../src/store";
+import type { FetchLike } from "../src/sync";
+
+const sourceKt = readFileSync(resolve(process.cwd(), "public/data/source.kt"), "utf-8");
+
+function makeMockFetch(
+  overrides: Record<string, { status?: number; body: string }> = {},
+): FetchLike {
+  const routes: Record<string, { status?: number; body: string }> = {
+    "./data/version.json": {
+      body: JSON.stringify({ sha: "sha-v1", updatedAt: "2026-12-12T00:00:00Z" }),
+    },
+    "./data/source.kt": { body: sourceKt },
+    ...overrides,
+  };
+  return async (input: string) => {
+    const entry = routes[input];
+    if (!entry) {
+      return new Response("Not Found", { status: 404 });
+    }
+    return new Response(entry.body, { status: entry.status ?? 200 });
+  };
+}
+
+describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n, Sync)", () => {
+  it("persists and reloads state cleanly via IndexedDB (fake-indexeddb)", async () => {
+    const dbName = `test-db-${Date.now()}-${Math.random()}`;
+    const storage1 = new StorageAdapter(dbName);
+    const ctrl1 = new AppController({
+      storage: storage1,
+      engine: new EngineClient(false),
+      fetchFn: makeMockFetch(),
+    });
+
+    await ctrl1.bootstrap();
+    expect(ctrl1.getSnapshot().persistence.backend).toBe("indexeddb");
+    expect(ctrl1.getSnapshot().characters.length).toBe(137);
+
+    // Create profile, activate as global exclude, edit G1 override, switch locale
+    const prof = await ctrl1.createProfile("未所持リスト", [
+      "スペシャルウィーク",
+      "トウカイテイオー",
+    ]);
+    await ctrl1.setActiveExcludeProfile(prof.id);
+    await ctrl1.setUseRaceBonus(true);
+    await ctrl1.setLocale("en");
+    await ctrl1.setCharacterG1Races("スペシャルウィーク", ["日本ダービー", "天皇賞（春）"]);
+
+    expect(ctrl1.getSnapshot().availableCharacters.length).toBe(135);
+    expect(ctrl1.getSnapshot().availableCharacters).not.toContain("スペシャルウィーク");
+    ctrl1.dispose();
+
+    // Reopen the same IndexedDB database (simulating PWA offline restart!)
+    const storage2 = new StorageAdapter(dbName);
+    const offlineFetch: FetchLike = async () => {
+      throw new Error("Offline");
+    };
+    const ctrl2 = new AppController({
+      storage: storage2,
+      engine: new EngineClient(false),
+      fetchFn: offlineFetch,
+    });
+
+    const outcome = await ctrl2.bootstrap();
+    expect(outcome.syncOutcome.fromCache).toBe(true);
+    const snap2 = ctrl2.getSnapshot();
+    expect(snap2.characters.length).toBe(137);
+    expect(snap2.availableCharacters.length).toBe(135);
+    expect(snap2.settings.useRaceBonus).toBe(true);
+    expect(snap2.locale).toBe("en");
+    expect(snap2.g1RaceOverrides["スペシャルウィーク"]).toEqual([
+      "天皇賞（春）",
+      "日本ダービー",
+    ]);
+
+    // Verify search works offline with excluded characters applied
+    const searchRes = await ctrl2.search({
+      rootCharacter: "ホッコータルマエ",
+      allowDuplicates: false,
+      maxResults: 5,
+      maxPerParent: 1,
+      useRaceBonus: true,
+    });
+    expect(searchRes.results.length).toBe(5);
+    for (const r of searchRes.results) {
+      expect(r.assignment).not.toContain("スペシャルウィーク");
+      expect(r.assignment).not.toContain("トウカイテイオー");
+    }
+
+    ctrl2.dispose();
+  });
+
+  it("handles Profile CRUD, inversion slot domains, and fallback default profile", async () => {
+    const ctrl = new AppController({
+      storage: new StorageAdapter(`test-prof-${Date.now()}-${Math.random()}`),
+      engine: new EngineClient(false),
+      fetchFn: makeMockFetch(),
+    });
+    await ctrl.bootstrap();
+
+    const p1 = await ctrl.createProfile("ダート要因", [
+      "オグリキャップ",
+      "ホッコータルマエ",
+      "スマートファルコン",
+    ]);
+    await ctrl.renameProfile(p1.id, "ダート因子");
+    const dup = await ctrl.duplicateProfile(p1.id);
+    expect(dup.name).toBe("ダート因子 (コピー)");
+    expect(dup.characters).toEqual(p1.characters);
+
+    // Slot domain resolution (normal and inverted)
+    const normal = ctrl.resolveSlotDomain({
+      type: "profile",
+      profileId: p1.id,
+      inverted: false,
+    });
+    expect(normal).toHaveLength(3);
+
+    const inverted = ctrl.resolveSlotDomain({
+      type: "profile",
+      profileId: p1.id,
+      inverted: true,
+    });
+    expect(inverted.length).toBe(137 - 3);
+    expect(inverted).not.toContain("オグリキャップ");
+
+    // Append characters (new character toast flow)
+    const appRes = await ctrl.appendCharactersToProfile(
+      p1.id,
+      ["オグリキャップ", "エルコンドルパサー"],
+      true,
+    );
+    expect(appRes.addedCount).toBe(1);
+    expect(ctrl.getSnapshot().activeExcludeProfileId).toBe(p1.id);
+    expect(ctrl.getSnapshot().availableCharacters.length).toBe(137 - 4);
+
+    // Deleting all profiles restores default empty profile
+    for (const p of ctrl.getSnapshot().profiles) {
+      await ctrl.deleteProfile(p.id);
+    }
+    expect(ctrl.getSnapshot().profiles.length).toBe(1);
+    expect(ctrl.getSnapshot().activeExcludeProfileId).toBeNull();
+    ctrl.dispose();
+  });
+
+  it("manages G1 race overrides as clean patches and detects period conflicts", async () => {
+    const ctrl = new AppController({
+      storage: new StorageAdapter(`test-g1-${Date.now()}-${Math.random()}`),
+      engine: new EngineClient(false),
+      fetchFn: makeMockFetch(),
+    });
+    await ctrl.bootstrap();
+
+    const target = "アーモンドアイ";
+    const baseRaces = DEFAULT_G1_RACES[target];
+    expect(baseRaces.length).toBeGreaterThan(0);
+
+    // Modifying creates an override patch
+    const res1 = await ctrl.setCharacterG1Races(target, ["日本ダービー"]);
+    expect(res1.isOverridden).toBe(true);
+    expect(ctrl.getSnapshot().g1RaceOverrides[target]).toEqual(["日本ダービー"]);
+
+    // Setting back to identical base races automatically clears the patch!
+    const res2 = await ctrl.setCharacterG1Races(target, baseRaces);
+    expect(res2.isOverridden).toBe(false);
+    expect(ctrl.getSnapshot().g1RaceOverrides[target]).toBeUndefined();
+
+    // Simultaneous period conflict detection (e.g., 日本ダービー & オークス in クラシック級 5月後半)
+    const conflicts = ctrl.findG1PeriodConflicts(["日本ダービー", "オークス", "皐月賞"]);
+    expect(conflicts.length).toBe(1);
+    expect(conflicts[0].grade).toBe("クラシック級");
+    expect(conflicts[0].period).toBe("5月後半");
+    expect(ctrl.getSamePeriodRaces("日本ダービー")).toContain("オークス");
+
+    ctrl.dispose();
+  });
+
+  it("supports JSON backup/restore, legacy desktop settings.json import, and compact share codes", async () => {
+    const ctrl = new AppController({
+      storage: new StorageAdapter(`test-port-${Date.now()}-${Math.random()}`),
+      engine: new EngineClient(false),
+      fetchFn: makeMockFetch(),
+    });
+    await ctrl.bootstrap();
+    const allChars = ctrl.getSnapshot().characters;
+
+    // 1. Compact Base64URL bitset share code (137 chars -> 24-char bitset!)
+    const sampleChars = [allChars[0], allChars[15], allChars[77], allChars[136]];
+    const code = encodeProfileShareCode("未所持テスト", sampleChars, allChars);
+    const bitPart = code.split(".")[2];
+    expect(bitPart.length).toBe(24); // ceil(137/8)=18 bytes -> 24 Base64URL chars!
+    const decoded = decodeProfileShareCode(code, allChars);
+    expect(decoded.name).toBe("未所持テスト");
+    expect(decoded.characters.sort()).toEqual(sampleChars.slice().sort());
+
+    // 2. URL hash search query roundtrip
+    const hash = encodeSearchStateToHash({
+      root: "ホッコータルマエ",
+      fixed: { 2: "オグリキャップ" },
+      allowDuplicates: false,
+      maxPerParent: 2,
+      maxResults: 20,
+      useRaceBonus: true,
+    });
+    expect(decodeSearchStateFromHash(hash)).toEqual({
+      root: "ホッコータルマエ",
+      fixed: { 2: "オグリキャップ" },
+      allowDuplicates: false,
+      maxPerParent: 2,
+      maxResults: 20,
+      useRaceBonus: true,
+    });
+
+    // 3. Legacy Python desktop settings.json import (auto-detects & diffs G1 overrides!)
+    const legacySettingsJson = JSON.stringify({
+      last_locale: "zh",
+      use_race_bonus: true,
+      active_exclude_profile: "旧デスクトップ未所持",
+      profiles: {
+        旧デスクトップ未所持: ["スペシャルウィーク", "サイレンススズカ"],
+        因子候補: ["オグリキャップ"],
+      },
+      g1_race_overrides: {
+        // Identical to base -> should NOT pollute g1RaceOverrides!
+        アーモンドアイ: [...DEFAULT_G1_RACES["アーモンドアイ"]],
+        // Actually modified -> SHOULD be stored as patch!
+        アグネスタキオン: ["日本ダービー", "皐月賞"],
+      },
+    });
+
+    const legacyRes = await ctrl.importBackup(legacySettingsJson, "merge");
+    expect(legacyRes.sourceFormat).toBe("legacy-desktop");
+    expect(legacyRes.importedProfiles).toBe(2);
+    expect(legacyRes.importedG1Overrides).toBe(1);
+    const snap = ctrl.getSnapshot();
+    expect(snap.locale).toBe("zh");
+    expect(snap.settings.useRaceBonus).toBe(true);
+    expect(snap.g1RaceOverrides["アーモンドアイ"]).toBeUndefined();
+    expect(snap.g1RaceOverrides["アグネスタキオン"]).toEqual(["日本ダービー", "皐月賞"]);
+    expect(snap.availableCharacters).not.toContain("スペシャルウィーク");
+
+    // 4. PWA JSON backup roundtrip
+    const backupJson = exportBackupJson(
+      JSON.parse(ctrl.exportBackup()).data as UserStoreV1,
+    );
+    const reimport = importBackupJson(backupJson, JSON.parse(ctrl.exportBackup()).data, "replace");
+    expect(reimport.sourceFormat).toBe("pwa-backup");
+    expect(reimport.importedG1Overrides).toBe(1);
+
+    ctrl.dispose();
+  });
+
+  it("detects new characters on Tier-2 raw GitHub / manual Source.kt sync", async () => {
+    const modifiedSource = sourceKt.replace(
+      'const val chara: String = """',
+      'const val chara: String = """\n新実装ウマ娘:芝,中距離,逃げ',
+    );
+    const ctrl = new AppController({
+      storage: new StorageAdapter(`test-sync-${Date.now()}-${Math.random()}`),
+      engine: new EngineClient(false),
+      fetchFn: makeMockFetch(),
+    });
+    await ctrl.bootstrap();
+    expect(ctrl.getSnapshot().characters.length).toBe(137);
+
+    const outcome = await ctrl.importManualSourceText(modifiedSource);
+    expect(outcome.isUpdated).toBe(true);
+    expect(outcome.diff.addedCharacters).toEqual(["新実装ウマ娘"]);
+    expect(ctrl.getSnapshot().characters.length).toBe(138);
+    expect(ctrl.getSnapshot().sourceMeta?.origin).toBe("manual-file");
+
+    ctrl.dispose();
+  });
+
+  it("translates UI/data strings in ja/en/zh with fallback and groups kana rows", () => {
+    const i18n = new I18nService("ja");
+    expect(i18n.tr("search.submit")).toBe("探索");
+    expect(i18n.tr("toast.slot_set", { slot: "親1", count: 5 })).toBe(
+      "親1 に 5 人の候補を設定しました",
+    );
+
+    i18n.setLocale("en");
+    expect(i18n.tr("search.submit")).toBe("Search");
+    expect(i18n.trGrade("クラシック級")).toBe("Classic");
+    expect(i18n.trKanaRow("カ行")).toBe("Ka-row");
+    // Unlocalized keys safely fall back to Japanese
+    expect(i18n.tr("toast.search_finished")).toBe("探索を終了しました");
+
+    // External override takes highest priority
+    i18n.setLocaleOverride("en", {
+      chara: { スペシャルウィーク: "Special Week" },
+    });
+    expect(i18n.trChara("スペシャルウィーク")).toBe("Special Week");
+
+    expect(getKanaRow("スペシャルウィーク")).toBe("サ行");
+    expect(getKanaRow("ヴィブロス")).toBe("ア行");
+    const groups = groupCharactersByKana([
+      "オグリキャップ",
+      "スペシャルウィーク",
+      "サイレンススズカ",
+    ]);
+    expect(groups.map((g) => g.rowName)).toEqual(["ア行", "サ行"]);
+  });
+
+  it("strips reactive Proxy objects before Web Worker postMessage structuredClone", async () => {
+    // Simulate a browser Worker whose postMessage enforces real structuredClone()
+    const clonedMessages: unknown[] = [];
+    class StructuredCloneMockWorker {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: ((e: ErrorEvent) => void) | null = null;
+      postMessage(msg: unknown): void {
+        // Throws DataCloneError if any Proxy remains anywhere in msg
+        const cloned = structuredClone(msg) as { id: number; type: string };
+        clonedMessages.push(cloned);
+        queueMicrotask(() => {
+          if (cloned.type === "search") {
+            this.onmessage?.({
+              data: { id: cloned.id, ok: true, type: "search", results: [], elapsedMs: 1 },
+            } as MessageEvent);
+          } else if (cloned.type === "breakdown") {
+            this.onmessage?.({
+              data: {
+                id: cloned.id,
+                ok: true,
+                type: "breakdown",
+                breakdown: {
+                  total: 0,
+                  baseCompat: 0,
+                  raceBonusTotal: 0,
+                  childParent1: 0,
+                  childParent2: 0,
+                  parent1Parent2: 0,
+                  leftGrand1: 0,
+                  leftGrand2: 0,
+                  rightGrand3: 0,
+                  rightGrand4: 0,
+                  racePairs: [],
+                },
+              },
+            } as MessageEvent);
+          }
+        });
+      }
+      terminate(): void {}
+    }
+
+    const origWorker = globalThis.Worker;
+    (globalThis as unknown as { Worker: unknown }).Worker = StructuredCloneMockWorker;
+    try {
+      const client = new EngineClient(true);
+      const proxiedFixed = new Proxy({ 2: "オグリキャップ" }, {});
+      const proxiedDomain = new Proxy({ 4: new Proxy(["スペシャルウィーク"], {}) }, {});
+      const res = await client.search({
+        rootCharacter: "ホッコータルマエ",
+        partialNodes: proxiedFixed,
+        domainNodes: proxiedDomain,
+        allowDuplicates: false,
+      });
+      expect(res.results).toEqual([]);
+
+      const proxiedAssignment = new Proxy(
+        ["a", "b", "c", "d", "e", "f", "g"] as [
+          string,
+          string,
+          string,
+          string,
+          string,
+          string,
+          string,
+        ],
+        {},
+      );
+      const bd = await client.breakdown(proxiedAssignment, true);
+      expect(bd.total).toBe(0);
+      expect(clonedMessages.length).toBe(2);
+      client.dispose();
+    } finally {
+      (globalThis as unknown as { Worker: unknown }).Worker = origWorker;
+    }
+  });
+});

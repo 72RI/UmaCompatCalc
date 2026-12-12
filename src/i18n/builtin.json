@@ -1,0 +1,823 @@
+{
+  "supportedLocales": {
+    "ja": "日本語",
+    "en": "English",
+    "zh": "中文"
+  },
+  "ui": {
+    "app.title": [
+      "UmaSearch GUI版",
+      "UmaSearch GUI",
+      "UmaSearch GUI版"
+    ],
+    "app.title_g1": [
+      "UmaSearch GUI版 - G1レースボーナス編集",
+      "UmaSearch GUI - G1 Race Bonus Editor",
+      "UmaSearch GUI版 - G1赛事加成编辑"
+    ],
+    "app.title_profile": [
+      "UmaSearch GUI版 - キャラクタープロファイル管理",
+      "UmaSearch GUI - Character Profile Manager",
+      "UmaSearch GUI版 - 角色配置文件管理"
+    ],
+    "menu.options": [
+      "オプション",
+      "Options",
+      "选项"
+    ],
+    "menu.show_search": [
+      "継承探索画面を表示",
+      "Show Search View",
+      "显示继承搜索界面"
+    ],
+    "menu.show_g1_editor": [
+      "G1レースボーナス編集画面を開く",
+      "Open G1 Race Bonus Editor",
+      "打开G1赛事加成编辑界面"
+    ],
+    "menu.show_profile_editor": [
+      "キャラクタープロファイル編集画面を開く",
+      "Open Character Profile Editor",
+      "打开角色配置文件编辑界面"
+    ],
+    "menu.exclude_profile": [
+      "除外プロファイルの選択・切替",
+      "Exclude Profile",
+      "选择/切换排除配置文件"
+    ],
+    "menu.manage_profiles": [
+      "プロファイル編集画面を開く...",
+      "Open Profile Editor...",
+      "打开配置文件编辑界面..."
+    ],
+    "menu.reload_exclude": [
+      "現在の除外プロファイルをリロード",
+      "Reload Current Exclude Profile",
+      "重新加载当前排除配置文件"
+    ],
+    "menu.unload_exclude": [
+      "除外プロファイルのアンロード",
+      "Unload Exclude Profile",
+      "卸载排除配置文件"
+    ],
+    "menu.race_bonus": [
+      "共通レースボーナス(+3点/G1)を考慮する",
+      "Include Common Race Bonus (+3/G1)",
+      "计入共同赛事加成 (+3点/G1)"
+    ],
+    "menu.language": [
+      "言語 (Language)",
+      "Language",
+      "语言 (Language)"
+    ],
+    "common.unselected": [
+      "未選択",
+      "Unselected",
+      "未选择"
+    ],
+    "common.ok": [
+      "OK",
+      "OK",
+      "确定"
+    ],
+    "common.cancel": [
+      "キャンセル",
+      "Cancel",
+      "取消"
+    ],
+    "common.warning": [
+      "警告",
+      "Warning",
+      "警告"
+    ],
+    "common.error": [
+      "エラー",
+      "Error",
+      "错误"
+    ],
+    "common.yes": [
+      "はい",
+      "Yes",
+      "是"
+    ],
+    "common.no": [
+      "いいえ",
+      "No",
+      "否"
+    ],
+    "common.not_initialized": [
+      "初期化が完了していません",
+      "",
+      ""
+    ],
+    "common.back_to_search": [
+      "← 探索画面へ戻る",
+      "← Back to Search",
+      "← 返回搜索界面"
+    ],
+    "common.back_to_search_tip": [
+      "継承探索画面へ戻ります（変更内容は自動的にリロードされます）",
+      "",
+      ""
+    ],
+    "search.role_child": [
+      "子:",
+      "Child:",
+      "子代:"
+    ],
+    "search.role_parent": [
+      "親:",
+      "Parent:",
+      "亲代:"
+    ],
+    "search.role_grandparent": [
+      "祖:",
+      "Grand:",
+      "祖代:"
+    ],
+    "search.slot_btn_tip": [
+      "プロファイルまたはチェックボックスから候補ウマ娘リストを指定します",
+      "",
+      ""
+    ],
+    "search.allow_dup": [
+      "親祖の重複を許可:",
+      "Allow Duplicates:",
+      "允许亲祖重复:"
+    ],
+    "search.max_parents": [
+      "同一の親ペア数:",
+      "Max Parent Pairs:",
+      "相同亲代对数:"
+    ],
+    "search.range_tip": [
+      "入力可能範囲: {min} 〜 {max}",
+      "",
+      ""
+    ],
+    "search.reset_all": [
+      "すべて未選択に戻す",
+      "Reset All",
+      "全部重置为未选择"
+    ],
+    "search.expand": [
+      "探索拡張:",
+      "Expand:",
+      "扩展搜索:"
+    ],
+    "search.max_results": [
+      "探索数:",
+      "Max Results:",
+      "搜索数量:"
+    ],
+    "search.submit": [
+      "探索",
+      "Search",
+      "搜索"
+    ],
+    "search.searching": [
+      "探索中...",
+      "Searching...",
+      "搜索中..."
+    ],
+    "search.slot_name_p1": [
+      "親1",
+      "Parent 1",
+      "亲代1"
+    ],
+    "search.slot_name_p2": [
+      "親2",
+      "Parent 2",
+      "亲代2"
+    ],
+    "search.slot_name_g1": [
+      "祖1 (親1側)",
+      "Grand 1 (P1)",
+      "祖代1 (亲1侧)"
+    ],
+    "search.slot_name_g2": [
+      "祖2 (親1側)",
+      "Grand 2 (P1)",
+      "祖代2 (亲1侧)"
+    ],
+    "search.slot_name_g3": [
+      "祖3 (親2側)",
+      "Grand 3 (P2)",
+      "祖代3 (亲2侧)"
+    ],
+    "search.slot_name_g4": [
+      "祖4 (親2側)",
+      "Grand 4 (P2)",
+      "祖代4 (亲2侧)"
+    ],
+    "search.slot_name_fallback": [
+      "スロット({row},{col})",
+      "",
+      ""
+    ],
+    "search.slot_label_profile": [
+      "[P:{name}{suffix} ({count}人)]",
+      "",
+      ""
+    ],
+    "search.slot_label_custom": [
+      "[カスタム選択 ({count}人)]",
+      "",
+      ""
+    ],
+    "search.slot_label_inverted": [
+      " (反転)",
+      "",
+      ""
+    ],
+    "toast.startup": [
+      "起動処理を開始します...",
+      "",
+      ""
+    ],
+    "toast.fetching_source": [
+      "ローカルにファイルが存在しません \n GitHubから取得します",
+      "",
+      ""
+    ],
+    "toast.compat_updated": [
+      "相性データが更新されました:\n{names}",
+      "",
+      ""
+    ],
+    "toast.new_chara_added": [
+      "新キャラクターが追加されました:\n{names}",
+      "",
+      ""
+    ],
+    "toast.add_to_exclude": [
+      "除外プロファイルに追加",
+      "",
+      ""
+    ],
+    "toast.added_to_exclude_done": [
+      "プロファイル「{profile}」に {count} 名を追加し適用しました",
+      "",
+      ""
+    ],
+    "toast.search_started": [
+      "探索を開始しました...",
+      "",
+      ""
+    ],
+    "toast.search_finished": [
+      "探索を終了しました",
+      "",
+      ""
+    ],
+    "toast.search_error": [
+      "探索中にエラーが発生しました: {message}",
+      "",
+      ""
+    ],
+    "toast.no_results": [
+      "有効な結果が見つかりませんでした",
+      "",
+      ""
+    ],
+    "toast.race_bonus_on": [
+      "共通レースボーナス(+3点/G1)を有効化しました",
+      "",
+      ""
+    ],
+    "toast.race_bonus_off": [
+      "共通レースボーナスを無効化しました",
+      "",
+      ""
+    ],
+    "toast.expand_warn": [
+      "探索拡張を有効にすると、処理に時間がかかる場合があります",
+      "",
+      ""
+    ],
+    "toast.clamped_max": [
+      "値が上限値{max_val}に変更されました",
+      "",
+      ""
+    ],
+    "toast.exclude_applied": [
+      "除外プロファイル「{name}」を適用しました ({count}人除外)",
+      "",
+      ""
+    ],
+    "toast.exclude_unloaded": [
+      "除外プロファイルをアンロードしました",
+      "",
+      ""
+    ],
+    "toast.slot_cleared": [
+      "{slot} の候補絞り込みを解除しました",
+      "",
+      ""
+    ],
+    "toast.slot_set": [
+      "{slot} に {count} 人の候補を設定しました",
+      "",
+      ""
+    ],
+    "toast.language_changed": [
+      "表示言語を「{language}」に切り替えました",
+      "Switched display language to {language}",
+      "显示语言已切换为「{language}」"
+    ],
+    "toast.stderr": [
+      "エラー: {text}",
+      "",
+      ""
+    ],
+    "lightbox.title_default": [
+      "タイトル",
+      "",
+      ""
+    ],
+    "lightbox.title_detail": [
+      "{title} の詳細",
+      "{title} Details",
+      "{title} 详情"
+    ],
+    "lightbox.close": [
+      "閉じる",
+      "Close",
+      "关闭"
+    ],
+    "grid.row_select": [
+      "行選択",
+      "Select Row",
+      "全选本行"
+    ],
+    "grid.row_clear": [
+      "行解除",
+      "Clear Row",
+      "取消本行"
+    ],
+    "grid.search_label": [
+      "検索:",
+      "Filter:",
+      "筛选:"
+    ],
+    "grid.search_placeholder": [
+      "ウマ娘名でフィルタ...",
+      "Filter by character name...",
+      "按角色名称筛选..."
+    ],
+    "grid.select_all": [
+      "すべて選択",
+      "Select All",
+      "全选"
+    ],
+    "grid.clear_all": [
+      "すべて解除",
+      "Clear All",
+      "全部取消"
+    ],
+    "grid.invert": [
+      "選択を反転",
+      "Invert Selection",
+      "反选"
+    ],
+    "grid.selected_title": [
+      "選択中のウマ娘:",
+      "Selected Characters:",
+      "已选角色:"
+    ],
+    "grid.count_badge": [
+      "{count} / {total} 人",
+      "{count} / {total}",
+      "{count} / {total} 人"
+    ],
+    "grid.none_selected": [
+      "（選択なし）",
+      "(None)",
+      "（未选择）"
+    ],
+    "grid.more_suffix": [
+      " ... 他 {count} 人",
+      "",
+      ""
+    ],
+    "g1.target_label": [
+      "対象:",
+      "Target:",
+      "对象:"
+    ],
+    "g1.unregistered_only": [
+      "未登録のみ",
+      "Unregistered Only",
+      "仅未登记"
+    ],
+    "g1.unregistered_only_tip": [
+      "チェックを外すと登録済みのウマ娘も含めて全キャラクターを再編集できます",
+      "",
+      ""
+    ],
+    "g1.progress_badge": [
+      "未登録: {remaining} 人 / 登録済: {registered} / 全 {total} 人",
+      "",
+      ""
+    ],
+    "g1.clear": [
+      "選択クリア",
+      "Clear",
+      "清空选择"
+    ],
+    "g1.clear_tip": [
+      "現在のキャラクターの選択をすべて解除します",
+      "",
+      ""
+    ],
+    "g1.skip": [
+      "次へスキップ",
+      "Skip",
+      "跳过"
+    ],
+    "g1.skip_tip": [
+      "保存せずに次のキャラクターへ進みます",
+      "",
+      ""
+    ],
+    "g1.save_next": [
+      "保存して次へ",
+      "Save & Next",
+      "保存并下一个"
+    ],
+    "g1.save_next_tip": [
+      "選択内容を保存して次のウマ娘へ進みます (Ctrl + Enter)",
+      "",
+      ""
+    ],
+    "g1.summary_title": [
+      "選択中の確定G1レース (集合・set):",
+      "",
+      ""
+    ],
+    "g1.race_count": [
+      "{count} レース",
+      "",
+      ""
+    ],
+    "g1.shortcut_hint": [
+      "ショートカット: [Ctrl+Enter] 保存して次へ / [Ctrl+1~3] 級タブ切替",
+      "",
+      ""
+    ],
+    "g1.no_races": [
+      "（出走G1レースなし）",
+      "",
+      ""
+    ],
+    "g1.warn_no_chara": [
+      "ウマ娘が選択されていません。",
+      "",
+      ""
+    ],
+    "g1.confirm_empty_title": [
+      "確定G1レースなしの確認",
+      "",
+      ""
+    ],
+    "g1.confirm_empty_body": [
+      "「{chara}」には確定出走G1レースが1つも選択されていません。\n出走G1なし（空集合）として登録しますか？",
+      "",
+      ""
+    ],
+    "g1.save_error_title": [
+      "保存エラー",
+      "",
+      ""
+    ],
+    "g1.save_error_body": [
+      "G1レースデータの保存に失敗しました:\n{error}",
+      "",
+      ""
+    ],
+    "g1.saved_toast": [
+      "「{chara}」のG1レース({count}件)を保存しました",
+      "",
+      ""
+    ],
+    "g1.all_done_title": [
+      "登録完了",
+      "",
+      ""
+    ],
+    "g1.all_done_body": [
+      "すべての未登録キャラクターの確定G1レース登録が完了しました！\n全キャラクター表示モードへ切り替えます。",
+      "",
+      ""
+    ],
+    "profile.label": [
+      "プロファイル:",
+      "Profile:",
+      "配置文件:"
+    ],
+    "profile.new": [
+      "新規作成",
+      "New",
+      "新建"
+    ],
+    "profile.new_tip": [
+      "新しい空のプロファイルを作成します",
+      "",
+      ""
+    ],
+    "profile.rename": [
+      "名前変更",
+      "Rename",
+      "重命名"
+    ],
+    "profile.rename_tip": [
+      "選択中のプロファイル名を変更します",
+      "",
+      ""
+    ],
+    "profile.delete": [
+      "削除",
+      "Delete",
+      "删除"
+    ],
+    "profile.delete_tip": [
+      "選択中のプロファイルを削除します",
+      "",
+      ""
+    ],
+    "profile.apply_global_exclude": [
+      "グローバル除外に適用",
+      "Use as Global Exclude",
+      "设为全局排除"
+    ],
+    "profile.apply_global_exclude_tip": [
+      "チェックを入れると、このプロファイルに含まれるウマ娘を探索全体から除外します",
+      "",
+      ""
+    ],
+    "profile.save": [
+      "プロファイルを保存",
+      "Save Profile",
+      "保存配置文件"
+    ],
+    "profile.save_tip": [
+      "チェック状態を現在のプロファイルに保存します (Ctrl + S / Ctrl + Enter)",
+      "",
+      ""
+    ],
+    "profile.toast_global_set": [
+      "「{name}」をグローバル除外プロファイルに設定しました",
+      "",
+      ""
+    ],
+    "profile.toast_global_unset": [
+      "グローバル除外プロファイルの適用を解除しました",
+      "",
+      ""
+    ],
+    "profile.new_title": [
+      "新規プロファイル作成",
+      "",
+      ""
+    ],
+    "profile.new_prompt": [
+      "新しいプロファイル名を入力してください:",
+      "",
+      ""
+    ],
+    "profile.dup_title": [
+      "重複エラー",
+      "",
+      ""
+    ],
+    "profile.dup_body": [
+      "プロファイル「{name}」は既に存在します。",
+      "",
+      ""
+    ],
+    "profile.created_toast": [
+      "プロファイル「{name}」を作成しました",
+      "",
+      ""
+    ],
+    "profile.rename_title": [
+      "プロファイル名変更",
+      "",
+      ""
+    ],
+    "profile.rename_prompt": [
+      "新しいプロファイル名を入力してください:",
+      "",
+      ""
+    ],
+    "profile.renamed_toast": [
+      "「{old_name}」を「{new_name}」に変更しました",
+      "",
+      ""
+    ],
+    "profile.delete_title": [
+      "プロファイル削除の確認",
+      "",
+      ""
+    ],
+    "profile.delete_body": [
+      "プロファイル「{name}」を削除しますか？",
+      "",
+      ""
+    ],
+    "profile.deleted_toast": [
+      "プロファイル「{name}」を削除しました",
+      "",
+      ""
+    ],
+    "profile.warn_no_target": [
+      "保存先のプロファイルが選択されていません。",
+      "",
+      ""
+    ],
+    "profile.saved_toast": [
+      "プロファイル「{name}」({count}人)を保存しました",
+      "",
+      ""
+    ],
+    "slot.dialog_title": [
+      "{slot} スロットの候補ウマ娘設定",
+      "",
+      ""
+    ],
+    "slot.use_profile": [
+      "使用するプロファイル:",
+      "",
+      ""
+    ],
+    "slot.invert_profile": [
+      "プロファイル反転（登録外のウマ娘を候補にする）",
+      "",
+      ""
+    ],
+    "slot.invert_profile_tip": [
+      "除外用プロファイル等を使って「そこに含まれないウマ娘」を候補にしたい場合にチェックします",
+      "",
+      ""
+    ],
+    "slot.open_editor": [
+      "プロファイル管理画面を開く...",
+      "",
+      ""
+    ],
+    "slot.tab_profile": [
+      "プロファイルからロード",
+      "Load from Profile",
+      "从配置文件加载"
+    ],
+    "slot.tab_custom": [
+      "チェックボックスで個別選択 (一回限り)",
+      "Select Manually (One-time)",
+      "通过复选框单次选择"
+    ],
+    "slot.custom_info": [
+      "このスロットに限定する候補ウマ娘をチェックボックスで選択してください（グローバル除外設定済みのキャラは除かれています）:",
+      "",
+      ""
+    ],
+    "slot.save_as_profile": [
+      "現在の選択を新規プロファイルとして保存...",
+      "",
+      ""
+    ],
+    "slot.clear_slot": [
+      "スロットの絞り込みを解除（未選択に戻す）",
+      "",
+      ""
+    ],
+    "slot.apply_slot": [
+      "このスロットに適用",
+      "Apply to Slot",
+      "应用到此槽位"
+    ],
+    "slot.preview_count": [
+      "有効な候補ウマ娘: {count} 人 （グローバル除外反映後）",
+      "",
+      ""
+    ],
+    "slot.preview_empty": [
+      "（有効なキャラクターが0人です。プロファイルにキャラクターを追加するか、「プロファイル反転」をお試しください）",
+      "",
+      ""
+    ],
+    "slot.warn_empty_save": [
+      "保存するキャラクターが1人も選択されていません。",
+      "",
+      ""
+    ],
+    "slot.save_new_title": [
+      "新規プロファイル保存",
+      "",
+      ""
+    ],
+    "slot.save_new_prompt": [
+      "保存するプロファイル名を入力してください:",
+      "",
+      ""
+    ],
+    "slot.save_new_done_title": [
+      "保存完了",
+      "",
+      ""
+    ],
+    "slot.save_new_done_body": [
+      "プロファイル「{name}」({count}人)を保存しました。",
+      "",
+      ""
+    ],
+    "slot.warn_no_profile": [
+      "プロファイルが選択されていません。",
+      "",
+      ""
+    ],
+    "slot.warn_zero_candidates": [
+      "対象となる有効なキャラクターが0人のため適用できません。",
+      "",
+      ""
+    ],
+    "slot.warn_zero_checked": [
+      "キャラクターが1人もチェックされていません。",
+      "",
+      ""
+    ]
+  },
+  "data": {
+    "chara": {},
+    "race": {},
+    "grade": {
+      "ジュニア級": [
+        "ジュニア級",
+        "Junior",
+        "初级"
+      ],
+      "クラシック級": [
+        "クラシック級",
+        "Classic",
+        "经典级"
+      ],
+      "シニア級": [
+        "シニア級",
+        "Senior",
+        "资深级"
+      ]
+    },
+    "period": {},
+    "kana_row": {
+      "ア行": [
+        "ア行",
+        "A-row",
+        "ア行"
+      ],
+      "カ行": [
+        "カ行",
+        "Ka-row",
+        "カ行"
+      ],
+      "サ行": [
+        "サ行",
+        "Sa-row",
+        "サ行"
+      ],
+      "タ行": [
+        "タ行",
+        "Ta-row",
+        "タ行"
+      ],
+      "ナ行": [
+        "ナ行",
+        "Na-row",
+        "ナ行"
+      ],
+      "ハ行": [
+        "ハ行",
+        "Ha-row",
+        "ハ行"
+      ],
+      "マ行": [
+        "マ行",
+        "Ma-row",
+        "マ行"
+      ],
+      "ヤ行": [
+        "ヤ行",
+        "Ya-row",
+        "ヤ行"
+      ],
+      "ラ行": [
+        "ラ行",
+        "Ra-row",
+        "ラ行"
+      ],
+      "ワ行・他": [
+        "ワ行・他",
+        "Wa / Other",
+        "ワ行・其他"
+      ]
+    }
+  }
+}

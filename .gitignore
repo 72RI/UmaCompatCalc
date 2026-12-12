@@ -1,0 +1,32 @@
+# Dependencies & build output
+node_modules/
+dist/
+dev-dist/
+.vite/
+
+# Local temporary files (keep public/data/source.kt tracked)
+/Source.kt
+*.kt.sha
+*.local
+.env
+.env.*
+
+# Legacy local artifacts from main branch
+__pycache__/
+*.py[codz]
+*.py.bak
+*.exe
+cache/
+tools/
+parts/
+settings.json
+
+# Logs & coverage
+npm-debug.log*
+coverage/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json

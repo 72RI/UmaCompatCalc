@@ -1,0 +1,240 @@
+/** Versioned persistence schema for UmaSearch PWA user data. */
+
+import type { SlotNodeId } from "../engine/types";
+import { DEFAULT_LOCALE, isSupportedLocale, type LocaleCode } from "../i18n";
+
+export const CURRENT_SCHEMA_VERSION = 1;
+export const DEFAULT_PROFILE_NAME = "未所持・除外デフォルト";
+
+export type ThemeMode = "system" | "light" | "dark";
+
+export interface UserProfile {
+  id: string;
+  name: string;
+  characters: string[];
+  note?: string;
+  updatedAt: string;
+}
+
+export type SlotDomainSpec =
+  | {
+      type: "profile";
+      profileId: string;
+      inverted: boolean;
+    }
+  | {
+      type: "custom";
+      characters: string[];
+    };
+
+export interface SavedSearchQuery {
+  id: string;
+  name: string;
+  rootCharacter: string;
+  fixedNodes: Partial<Record<SlotNodeId, string>>;
+  slotDomains: Partial<Record<SlotNodeId, SlotDomainSpec>>;
+  allowDuplicates: boolean;
+  maxPerParent: number;
+  maxResults: number;
+  useRaceBonus: boolean;
+  updatedAt: string;
+}
+
+export interface AppSettings {
+  locale: LocaleCode;
+  theme: ThemeMode;
+  useRaceBonus: boolean;
+  instantSearch: boolean;
+  lastKnownSourceSha: string | null;
+  lastKnownCharacters: string[];
+}
+
+export interface UserStoreV1 {
+  schemaVersion: 1;
+  updatedAt: string;
+  settings: AppSettings;
+  profiles: Record<string, UserProfile>;
+  activeExcludeProfileId: string | null;
+  /** Patch-only G1 race overrides (character -> sorted race names). */
+  g1RaceOverrides: Record<string, string[]>;
+  savedQueries: SavedSearchQuery[];
+}
+
+export interface CachedSourceRecord {
+  content: string;
+  sha: string;
+  updatedAt: string;
+  origin: "bundled" | "pages" | "raw-github" | "manual-file";
+}
+
+export function createId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function createDefaultUserStore(nowIso = new Date().toISOString()): UserStoreV1 {
+  const defaultId = "default-exclude";
+  return {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    updatedAt: nowIso,
+    settings: {
+      locale: DEFAULT_LOCALE,
+      theme: "system",
+      useRaceBonus: false,
+      instantSearch: false,
+      lastKnownSourceSha: null,
+      lastKnownCharacters: [],
+    },
+    profiles: {
+      [defaultId]: {
+        id: defaultId,
+        name: DEFAULT_PROFILE_NAME,
+        characters: [],
+        updatedAt: nowIso,
+      },
+    },
+    activeExcludeProfileId: null,
+    g1RaceOverrides: {},
+    savedQueries: [],
+  };
+}
+
+function isThemeMode(v: unknown): v is ThemeMode {
+  return v === "system" || v === "light" || v === "dark";
+}
+
+function cleanStringArray(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of v) {
+    if (typeof item === "string") {
+      const s = item.trim();
+      if (s && !seen.has(s)) {
+        seen.add(s);
+        out.push(s);
+      }
+    }
+  }
+  out.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return out;
+}
+
+/**
+ * Validate and normalize an arbitrary JSON object into a safe UserStoreV1.
+ */
+export function normalizeUserStore(raw: unknown): UserStoreV1 {
+  const nowIso = new Date().toISOString();
+  const base = createDefaultUserStore(nowIso);
+  if (!raw || typeof raw !== "object") {
+    return base;
+  }
+
+  const obj = raw as Record<string, unknown>;
+  const rawSettings =
+    obj.settings && typeof obj.settings === "object"
+      ? (obj.settings as Record<string, unknown>)
+      : {};
+
+  const settings: AppSettings = {
+    locale: isSupportedLocale(rawSettings.locale) ? rawSettings.locale : base.settings.locale,
+    theme: isThemeMode(rawSettings.theme) ? rawSettings.theme : base.settings.theme,
+    useRaceBonus:
+      typeof rawSettings.useRaceBonus === "boolean"
+        ? rawSettings.useRaceBonus
+        : base.settings.useRaceBonus,
+    instantSearch:
+      typeof rawSettings.instantSearch === "boolean"
+        ? rawSettings.instantSearch
+        : base.settings.instantSearch,
+    lastKnownSourceSha:
+      typeof rawSettings.lastKnownSourceSha === "string"
+        ? rawSettings.lastKnownSourceSha
+        : null,
+    lastKnownCharacters: cleanStringArray(rawSettings.lastKnownCharacters),
+  };
+
+  const profiles: Record<string, UserProfile> = {};
+  if (obj.profiles && typeof obj.profiles === "object") {
+    for (const [key, val] of Object.entries(obj.profiles as Record<string, unknown>)) {
+      if (!val || typeof val !== "object") continue;
+      const p = val as Record<string, unknown>;
+      const id = typeof p.id === "string" && p.id.trim() ? p.id.trim() : key;
+      const name = typeof p.name === "string" && p.name.trim() ? p.name.trim() : id;
+      profiles[id] = {
+        id,
+        name,
+        characters: cleanStringArray(p.characters),
+        note: typeof p.note === "string" ? p.note : undefined,
+        updatedAt: typeof p.updatedAt === "string" ? p.updatedAt : nowIso,
+      };
+    }
+  }
+
+  if (Object.keys(profiles).length === 0) {
+    Object.assign(profiles, base.profiles);
+  }
+
+  const rawActiveId =
+    typeof obj.activeExcludeProfileId === "string" ? obj.activeExcludeProfileId : null;
+  const activeExcludeProfileId =
+    rawActiveId && Object.prototype.hasOwnProperty.call(profiles, rawActiveId)
+      ? rawActiveId
+      : null;
+
+  const g1RaceOverrides: Record<string, string[]> = {};
+  if (obj.g1RaceOverrides && typeof obj.g1RaceOverrides === "object") {
+    for (const [chara, races] of Object.entries(
+      obj.g1RaceOverrides as Record<string, unknown>,
+    )) {
+      if (typeof chara === "string" && chara.trim() && Array.isArray(races)) {
+        g1RaceOverrides[chara.trim()] = cleanStringArray(races);
+      }
+    }
+  }
+
+  const savedQueries: SavedSearchQuery[] = [];
+  if (Array.isArray(obj.savedQueries)) {
+    for (const q of obj.savedQueries) {
+      if (!q || typeof q !== "object") continue;
+      const qr = q as Record<string, unknown>;
+      if (typeof qr.rootCharacter !== "string" || !qr.rootCharacter) continue;
+      savedQueries.push({
+        id: typeof qr.id === "string" && qr.id ? qr.id : createId(),
+        name: typeof qr.name === "string" && qr.name ? qr.name : qr.rootCharacter,
+        rootCharacter: qr.rootCharacter,
+        fixedNodes:
+          qr.fixedNodes && typeof qr.fixedNodes === "object"
+            ? (qr.fixedNodes as Partial<Record<SlotNodeId, string>>)
+            : {},
+        slotDomains:
+          qr.slotDomains && typeof qr.slotDomains === "object"
+            ? (qr.slotDomains as Partial<Record<SlotNodeId, SlotDomainSpec>>)
+            : {},
+        allowDuplicates: Boolean(qr.allowDuplicates),
+        maxPerParent:
+          typeof qr.maxPerParent === "number" && qr.maxPerParent >= 1
+            ? Math.floor(qr.maxPerParent)
+            : 1,
+        maxResults:
+          typeof qr.maxResults === "number" && qr.maxResults >= 1
+            ? Math.floor(qr.maxResults)
+            : 10,
+        useRaceBonus: Boolean(qr.useRaceBonus),
+        updatedAt: typeof qr.updatedAt === "string" ? qr.updatedAt : nowIso,
+      });
+    }
+  }
+
+  return {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    updatedAt: typeof obj.updatedAt === "string" ? obj.updatedAt : nowIso,
+    settings,
+    profiles,
+    activeExcludeProfileId,
+    g1RaceOverrides,
+    savedQueries,
+  };
+}
