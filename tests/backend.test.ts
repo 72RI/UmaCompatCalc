@@ -2,17 +2,24 @@ import "fake-indexeddb/auto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_G1_RACES, getKanaRow, groupCharactersByKana } from "../src/data";
+import {
+  CHARACTER_ID_LEDGER,
+  DEFAULT_G1_RACES,
+  getKanaRow,
+  groupCharactersByKana,
+} from "../src/data";
 import { EngineClient } from "../src/engine";
 import { I18nService } from "../src/i18n";
 import {
   AppController,
+  MAX_PROFILE_NAME_LENGTH,
   StorageAdapter,
   decodeProfileShareCode,
   decodeSearchStateFromHash,
   encodeProfileShareCode,
   encodeSearchStateToHash,
   exportBackupJson,
+  extractProfileShareCodeFromHash,
   importBackupJson,
   type UserStoreV1,
 } from "../src/store";
@@ -201,14 +208,21 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
     await ctrl.bootstrap();
     const allChars = ctrl.getSnapshot().characters;
 
-    // 1. Compact Base64URL bitset share code (137 chars -> 24-char bitset!)
+    // 1. Single-token versioned binary share code (selection-only, <= 40 chars for 137 chars!)
     const sampleChars = [allChars[0], allChars[15], allChars[77], allChars[136]];
-    const code = encodeProfileShareCode("未所持テスト", sampleChars, allChars);
-    const bitPart = code.split(".")[2];
-    expect(bitPart.length).toBe(24); // ceil(137/8)=18 bytes -> 24 Base64URL chars!
-    const decoded = decodeProfileShareCode(code, allChars);
-    expect(decoded.name).toBe("未所持テスト");
+    const code = encodeProfileShareCode(sampleChars, CHARACTER_ID_LEDGER);
+    expect(code).toMatch(/^UMA01[A-Za-z0-9_-]+$/);
+    expect(code.includes(".")).toBe(false);
+    expect(code.length).toBeLessThanOrEqual(40);
+    const decoded = decodeProfileShareCode(code, CHARACTER_ID_LEDGER);
+    expect(decoded.version).toBe(1);
+    expect(decoded.unknownIdCount).toBe(0);
     expect(decoded.characters.sort()).toEqual(sampleChars.slice().sort());
+    expect(extractProfileShareCodeFromHash(`#p=${code}`)).toBe(code);
+
+    // Empty selection roundtrip
+    const emptyCode = encodeProfileShareCode([], CHARACTER_ID_LEDGER);
+    expect(decodeProfileShareCode(emptyCode, CHARACTER_ID_LEDGER).characters).toEqual([]);
 
     // 2. URL hash search query roundtrip
     const hash = encodeSearchStateToHash({
@@ -394,5 +408,114 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
     } finally {
       (globalThis as unknown as { Worker: unknown }).Worker = origWorker;
     }
+  });
+
+  it("maintains backward/forward share-code compatibility across character additions and blocks tampered/random strings", async () => {
+    const ctrl = new AppController({
+      storage: new StorageAdapter(`test-uma01-${Date.now()}-${Math.random()}`),
+      engine: new EngineClient(false),
+      fetchFn: makeMockFetch(),
+    });
+    await ctrl.bootstrap();
+
+    // 1. Verify append-only ledger covers all characters in bundled Source.kt without duplicates
+    const nonNullLedger = CHARACTER_ID_LEDGER.filter((v): v is string => v !== null);
+    expect(new Set(nonNullLedger).size).toBe(nonNullLedger.length);
+    for (const c of ctrl.getSnapshot().characters) {
+      expect(nonNullLedger).toContain(c);
+    }
+
+    // 2. Backward compatibility: old ledger code decoded against expanded ledger (even with A-row new chars appended)
+    const oldLedger = CHARACTER_ID_LEDGER.slice();
+    const picked = ["アーモンドアイ", "スペシャルウィーク", "ホッコータルマエ", "ワンダーアキュート"];
+    const oldCode = encodeProfileShareCode(picked, oldLedger);
+    expect(oldCode.length).toBeLessThanOrEqual(40);
+
+    const expandedLedger = [...oldLedger, "アアア新ウマ娘", "イ新ウマ娘"];
+    const decodedInNew = decodeProfileShareCode(oldCode, expandedLedger);
+    expect(decodedInNew.characters).toEqual(picked.slice().sort());
+    expect(decodedInNew.unknownIdCount).toBe(0);
+
+    // 3. Forward compatibility: new ledger code (including newly appended ID) decoded on older ledger
+    const newCode = encodeProfileShareCode(
+      ["アーモンドアイ", "ホッコータルマエ", "アアア新ウマ娘"],
+      expandedLedger,
+    );
+    const decodedInOld = decodeProfileShareCode(newCode, oldLedger);
+    expect(decodedInOld.characters).toEqual(["アーモンドアイ", "ホッコータルマエ"]);
+    expect(decodedInOld.unknownIdCount).toBe(1);
+
+    // 4. Extra-names fallback: characters fetched via manual GitHub raw before CI ledger update
+    const extraCode = encodeProfileShareCode(
+      ["ホッコータルマエ", "実装直後ウマ娘A", "実装直後ウマ娘B"],
+      oldLedger,
+    );
+    const decodedExtra = decodeProfileShareCode(extraCode, oldLedger);
+    expect(decodedExtra.characters).toEqual(
+      ["ホッコータルマエ", "実装直後ウマ娘A", "実装直後ウマ娘B"].sort(),
+    );
+    expect(decodedExtra.unknownIdCount).toBe(0);
+
+    // 5. Reject random, legacy, truncated, extended, or 1-char tampered codes
+    const invalidInputs = [
+      "",
+      "random-garbage",
+      "UMA1.YWJj.ZGVm",
+      "UMA00AAAAAAAAAAAAAA",
+      "UMA01",
+      "UMA01notvalid!!!!",
+      "UMA01randomstring1234567890",
+      oldCode.slice(0, -1),
+      `${oldCode}A`,
+      // Future version prefix
+      `UMA02${oldCode.slice(5)}`,
+    ];
+    for (const bad of invalidInputs) {
+      expect(() => decodeProfileShareCode(bad, oldLedger), `reject: ${bad}`).toThrow();
+    }
+
+    // Future version produces helpful update message
+    expect(() => decodeProfileShareCode(`UMA99${oldCode.slice(5)}`, oldLedger)).toThrow(
+      /新しいバージョン \(v99\)/,
+    );
+
+    // Flip 1 character in payload -> CRC-32 / canonical Base64URL must reject
+    const midIdx = Math.floor(oldCode.length / 2);
+    const flippedChar = oldCode[midIdx] === "A" ? "B" : "A";
+    const tampered = oldCode.slice(0, midIdx) + flippedChar + oldCode.slice(midIdx + 1);
+    expect(() => decodeProfileShareCode(tampered, oldLedger)).toThrow();
+
+    // 6. Deterministic share code & apply-to-existing vs import-as-new + 40-char profile name limit
+    const jp40 = "あ".repeat(MAX_PROFILE_NAME_LENGTH);
+    const en40 = "a".repeat(MAX_PROFILE_NAME_LENGTH);
+    const jp41 = "あ".repeat(MAX_PROFILE_NAME_LENGTH + 1);
+    const en41 = "a".repeat(MAX_PROFILE_NAME_LENGTH + 1);
+
+    const p40 = await ctrl.createProfile(jp40, ["ホッコータルマエ"]);
+    const pEn = await ctrl.createProfile(en40, ["ホッコータルマエ"]);
+    expect(p40.name).toBe(jp40);
+    // Identical selection produces identical share code regardless of profile name
+    expect(ctrl.encodeProfileShareCode(p40.id)).toBe(ctrl.encodeProfileShareCode(pEn.id));
+
+    // Apply share code directly onto existing profile (no duplicate profile created)
+    const applyRes = await ctrl.applyShareCodeToProfile(pEn.id, oldCode);
+    expect(applyRes.profile.name).toBe(en40);
+    expect(applyRes.profile.characters).toEqual(picked.slice().sort());
+
+    // Duplicating a 40-char profile safely truncates to fit within 40 chars
+    const dup40 = await ctrl.duplicateProfile(p40.id);
+    expect(Array.from(dup40.name).length).toBeLessThanOrEqual(MAX_PROFILE_NAME_LENGTH);
+
+    // Importing as new with a 40-char colliding name stays <= 40 chars
+    const { profile: imported40 } = await ctrl.importProfileShareCode(oldCode, jp40);
+    expect(Array.from(imported40.name).length).toBeLessThanOrEqual(MAX_PROFILE_NAME_LENGTH);
+    expect(imported40.characters).toEqual(picked.slice().sort());
+
+    await expect(ctrl.createProfile(jp41)).rejects.toThrow(/40 文字以内/);
+    await expect(ctrl.createProfile(en41)).rejects.toThrow(/40 文字以内/);
+    await expect(ctrl.renameProfile(p40.id, jp41)).rejects.toThrow(/40 文字以内/);
+    await expect(ctrl.createProfile("改行\n禁止")).rejects.toThrow(/制御文字/);
+
+    ctrl.dispose();
   });
 });

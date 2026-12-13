@@ -4,7 +4,7 @@
  * and optional File System Access API local file backup.
  */
 
-import { DEFAULT_G1_RACES } from "../data";
+import { CHARACTER_ID_LEDGER, DEFAULT_G1_RACES } from "../data";
 import { compareCodePoint } from "../engine/bitset";
 import type { G1RaceMap, SlotNodeId } from "../engine/types";
 import { isSupportedLocale } from "../i18n";
@@ -12,6 +12,7 @@ import {
   createId,
   CURRENT_SCHEMA_VERSION,
   normalizeUserStore,
+  sanitizeProfileName,
   type UserProfile,
   type UserStoreV1,
 } from "./schema";
@@ -31,8 +32,10 @@ export interface ImportResult {
 }
 
 export interface SharedProfilePayload {
-  name: string;
+  version: number;
   characters: string[];
+  /** Count of set bit IDs beyond the current ledger (forward compatibility). */
+  unknownIdCount: number;
 }
 
 export interface ShareableSearchState {
@@ -70,6 +73,40 @@ function base64UrlToBytes(b64url: string): Uint8Array {
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
+const strictUtf8Decoder = new TextDecoder("utf-8", { fatal: true });
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+/** Compute standard IEEE 802.3 CRC-32 checksum over bytes[0 .. length). */
+export function computeCrc32(bytes: Uint8Array, length = bytes.length): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < length; i++) {
+    crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function strictBase64UrlToBytes(b64url: string): Uint8Array {
+  if (!b64url || b64url.length % 4 === 1 || !/^[A-Za-z0-9_-]+$/.test(b64url)) {
+    throw new Error("共有コードに不正な文字または長さエラーが含まれています。");
+  }
+  const bytes = base64UrlToBytes(b64url);
+  // Reject non-canonical trailing padding bits (tampered last char)
+  if (bytesToBase64Url(bytes) !== b64url) {
+    throw new Error("共有コードのエンコード形式が不正です。");
+  }
+  return bytes;
+}
 
 // ============================================================================
 // 1. JSON Backup / Restore + Legacy Python Desktop settings.json Importer
@@ -140,7 +177,7 @@ export function convertLegacyDesktopSettings(
       raw.profiles as Record<string, unknown>,
     )) {
       if (!Array.isArray(charList)) continue;
-      const cleanName = profName.trim();
+      const cleanName = sanitizeProfileName(profName, "");
       if (!cleanName) continue;
       const existingId = nameToId.get(cleanName);
       const id = existingId ?? createId();
@@ -297,63 +334,252 @@ export function importBackupJson(
 }
 
 // ============================================================================
-// 2. Ultra-Compact Profile Share Code (Bitset + Base64URL: 137 chars -> ~24 chars!)
+// 2. Versioned Single-Token Binary Profile Share Code (UMA01..UMA99 + CRC-32)
 // ============================================================================
 
-const SHARE_CODE_PREFIX = "UMA1";
+export const SHARE_CODE_MAGIC = "UMA";
+export const CURRENT_SHARE_CODE_VERSION = 1;
+
+const SHARE_CODE_PATTERN = /^UMA(\d{2})([A-Za-z0-9_-]+)$/;
+const FLAG_HAS_EXTRA_NAMES = 0x01;
+const FLAG_RESERVED_MASK = 0xfe;
+const MAX_BITSET_BYTES = 4096;
+const MAX_EXTRA_NAMES = 255;
+const MAX_EXTRA_NAME_BYTES = 128;
+const EXTRA_CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F]/;
 
 /**
- * Encode a profile's character checklist into a compact share code.
- * Uses code-point sorted roster order so 137 characters compress into 18 bytes (24 Base64URL chars).
+ * Encode a character selection into a compact single-token versioned binary share code:
+ *   UMA<2-digit-ver><Base64URL(version|flags|bitByteLen|bitset|[extra]|crc32)>
+ *
+ * Profile names are intentionally excluded so codes stay ultra-short (<= 40 chars for 137 chars),
+ * deterministic across identical selections, and friendly for cross-device sync.
+ * Uses the append-only CHARACTER_ID_LEDGER so existing character bit positions NEVER shift
+ * when new characters are added in future releases.
  */
 export function encodeProfileShareCode(
-  profileName: string,
   selectedCharacters: Iterable<string>,
-  allCharacters: readonly string[],
+  ledger: readonly (string | null)[] = CHARACTER_ID_LEDGER,
 ): string {
-  const sortedRoster = allCharacters.slice().sort(compareCodePoint);
-  const selectedSet = new Set(selectedCharacters);
-  const byteLen = Math.ceil(sortedRoster.length / 8);
-  const bytes = new Uint8Array(byteLen);
-
-  for (let i = 0; i < sortedRoster.length; i++) {
-    if (selectedSet.has(sortedRoster[i])) {
-      bytes[i >>> 3] |= 1 << (i & 7);
+  const ledgerIndex = new Map<string, number>();
+  for (let i = 0; i < ledger.length; i++) {
+    const name = ledger[i];
+    if (name !== null) {
+      ledgerIndex.set(name, i);
     }
   }
 
-  const nameB64 = bytesToBase64Url(textEncoder.encode(profileName.trim() || "Shared"));
-  const bitsB64 = bytesToBase64Url(bytes);
-  return `${SHARE_CODE_PREFIX}.${nameB64}.${bitsB64}`;
+  const maxByteLen = Math.ceil(ledger.length / 8);
+  const rawBits = new Uint8Array(maxByteLen);
+  const extraSet = new Set<string>();
+  let highestByte = -1;
+
+  for (const rawChar of selectedCharacters) {
+    const c = rawChar.trim();
+    if (!c) continue;
+    const id = ledgerIndex.get(c);
+    if (id !== undefined) {
+      const byteIdx = id >>> 3;
+      rawBits[byteIdx] |= 1 << (id & 7);
+      if (byteIdx > highestByte) highestByte = byteIdx;
+    } else {
+      extraSet.add(c);
+    }
+  }
+
+  // Trim trailing zero bytes from bitset to keep codes compact
+  const bitByteLen = highestByte + 1;
+  const bitBytes = rawBits.subarray(0, bitByteLen);
+
+  const extraNames = Array.from(extraSet).sort(compareCodePoint);
+  if (extraNames.length > MAX_EXTRA_NAMES) {
+    throw new Error(`台帳未登録キャラ数が上限 (${MAX_EXTRA_NAMES}) を超えています。`);
+  }
+
+  const extraEncoded: Uint8Array[] = [];
+  let extraSectionBytes = 0;
+  if (extraNames.length > 0) {
+    extraSectionBytes = 1; // uint8 extraCount
+    for (const ex of extraNames) {
+      const enc = textEncoder.encode(ex);
+      if (enc.length === 0 || enc.length > MAX_EXTRA_NAME_BYTES) {
+        throw new Error(`不正なキャラクター名です: ${ex}`);
+      }
+      extraEncoded.push(enc);
+      extraSectionBytes += 1 + enc.length;
+    }
+  }
+
+  const flags = extraNames.length > 0 ? FLAG_HAS_EXTRA_NAMES : 0;
+  // Frame: version(1) + flags(1) + bitByteLen(2) + bitset(B) + extra + crc32(4)
+  const payloadLen = 4 + bitByteLen + extraSectionBytes;
+  const frame = new Uint8Array(payloadLen + 4);
+  const view = new DataView(frame.buffer);
+
+  let offset = 0;
+  frame[offset++] = CURRENT_SHARE_CODE_VERSION;
+  frame[offset++] = flags;
+  view.setUint16(offset, bitByteLen, false);
+  offset += 2;
+  frame.set(bitBytes, offset);
+  offset += bitByteLen;
+
+  if (extraEncoded.length > 0) {
+    frame[offset++] = extraEncoded.length;
+    for (const enc of extraEncoded) {
+      frame[offset++] = enc.length;
+      frame.set(enc, offset);
+      offset += enc.length;
+    }
+  }
+
+  const crc = computeCrc32(frame, payloadLen);
+  view.setUint32(payloadLen, crc, false);
+
+  const verStr = String(CURRENT_SHARE_CODE_VERSION).padStart(2, "0");
+  return `${SHARE_CODE_MAGIC}${verStr}${bytesToBase64Url(frame)}`;
+}
+
+function decodeV1Frame(
+  frame: Uint8Array,
+  payloadEnd: number,
+  ledger: readonly (string | null)[],
+): SharedProfilePayload {
+  const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+  let offset = 1; // byte 0 is version (already verified === 1)
+
+  if (payloadEnd < 4) {
+    throw new Error("共有コードのデータ長が不足しています。");
+  }
+
+  const flags = frame[offset++];
+  if ((flags & FLAG_RESERVED_MASK) !== 0) {
+    throw new Error("共有コードのフラグが不正です。");
+  }
+
+  const bitByteLen = view.getUint16(offset, false);
+  offset += 2;
+  if (bitByteLen > MAX_BITSET_BYTES || offset + bitByteLen > payloadEnd) {
+    throw new Error("共有コードのビットデータ長が不正です。");
+  }
+
+  const bitBytes = frame.subarray(offset, offset + bitByteLen);
+  offset += bitByteLen;
+
+  const extraNames: string[] = [];
+  if ((flags & FLAG_HAS_EXTRA_NAMES) !== 0) {
+    if (offset >= payloadEnd) {
+      throw new Error("共有コードの拡張キャラ領域が破損しています。");
+    }
+    const extraCount = frame[offset++];
+    if (extraCount === 0) {
+      throw new Error("共有コードの拡張キャラ数が不正です。");
+    }
+    for (let i = 0; i < extraCount; i++) {
+      if (offset >= payloadEnd) {
+        throw new Error("共有コードの拡張キャラ領域が途中で終了しています。");
+      }
+      const len = frame[offset++];
+      if (len === 0 || len > MAX_EXTRA_NAME_BYTES || offset + len > payloadEnd) {
+        throw new Error("共有コードの拡張キャラ名長が不正です。");
+      }
+      let exName: string;
+      try {
+        exName = strictUtf8Decoder.decode(frame.subarray(offset, offset + len));
+      } catch {
+        throw new Error("共有コードの拡張キャラ名に不正な文字が含まれています。");
+      }
+      offset += len;
+      const trimmedEx = exName.trim();
+      if (!trimmedEx || EXTRA_CONTROL_CHAR_PATTERN.test(trimmedEx)) {
+        throw new Error("共有コードの拡張キャラ名が不正です。");
+      }
+      extraNames.push(trimmedEx);
+    }
+  }
+
+  if (offset !== payloadEnd) {
+    throw new Error("共有コードに余分なデータが含まれています。");
+  }
+
+  const charSet = new Set<string>();
+  let unknownIdCount = 0;
+  const totalBits = bitByteLen * 8;
+  for (let id = 0; id < totalBits; id++) {
+    if ((bitBytes[id >>> 3] & (1 << (id & 7))) === 0) continue;
+    if (id < ledger.length) {
+      const charName = ledger[id];
+      if (charName !== null) {
+        charSet.add(charName);
+      } else {
+        unknownIdCount++;
+      }
+    } else {
+      unknownIdCount++;
+    }
+  }
+
+  for (const ex of extraNames) {
+    charSet.add(ex);
+  }
+
+  const characters = Array.from(charSet).sort(compareCodePoint);
+  return {
+    version: 1,
+    characters,
+    unknownIdCount,
+  };
 }
 
 /**
- * Decode a compact UMA1 share code back into profile name and character list.
+ * Decode and strictly validate a UMA01..UMA99 single-token character-selection share code.
+ * Verifies prefix, Base64URL canonical form, CRC-32 checksum, header version match,
+ * exact frame byte length, and strict UTF-8 on any extra names.
  */
 export function decodeProfileShareCode(
   code: string,
-  allCharacters: readonly string[],
+  ledger: readonly (string | null)[] = CHARACTER_ID_LEDGER,
 ): SharedProfilePayload {
   const trimmed = code.trim();
-  const parts = trimmed.split(".");
-  if (parts.length !== 3 || parts[0] !== SHARE_CODE_PREFIX) {
-    throw new Error("共有コードの形式が正しくありません（UMA1.<name>.<bits>）。");
+  const match = SHARE_CODE_PATTERN.exec(trimmed);
+  if (!match) {
+    throw new Error("共有コードの形式が正しくありません（UMA01...）。");
   }
 
-  const name = textDecoder.decode(base64UrlToBytes(parts[1])).trim() || "Shared";
-  const bytes = base64UrlToBytes(parts[2]);
-  const sortedRoster = allCharacters.slice().sort(compareCodePoint);
-  const characters: string[] = [];
-
-  for (let i = 0; i < sortedRoster.length; i++) {
-    const byteIdx = i >>> 3;
-    if (byteIdx >= bytes.length) break;
-    if ((bytes[byteIdx] & (1 << (i & 7))) !== 0) {
-      characters.push(sortedRoster[i]);
-    }
+  const prefixVersion = Number.parseInt(match[1], 10);
+  if (prefixVersion < 1) {
+    throw new Error("共有コードのバージョン番号が不正です。");
+  }
+  if (prefixVersion > CURRENT_SHARE_CODE_VERSION) {
+    throw new Error(
+      `この共有コードは新しいバージョン (v${match[1]}) で作成されています。アプリを更新してください。`,
+    );
   }
 
-  return { name, characters };
+  const frame = strictBase64UrlToBytes(match[2]);
+  if (frame.length < 8) {
+    throw new Error("共有コードが短すぎます（破損または不正な文字列です）。");
+  }
+
+  const payloadEnd = frame.length - 4;
+  const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+  const expectedCrc = view.getUint32(payloadEnd, false);
+  const actualCrc = computeCrc32(frame, payloadEnd);
+  if (expectedCrc !== actualCrc) {
+    throw new Error("共有コードの検証（CRC-32）に失敗しました。コードが破損しているか不正な文字列です。");
+  }
+
+  const innerVersion = frame[0];
+  if (innerVersion !== prefixVersion) {
+    throw new Error("共有コードのバージョン情報が一致しません（改ざんまたは破損）。");
+  }
+
+  switch (innerVersion) {
+    case 1:
+      return decodeV1Frame(frame, payloadEnd, ledger);
+    default:
+      throw new Error(`未対応の共有コードバージョンです (v${innerVersion})。`);
+  }
 }
 
 // ============================================================================
@@ -387,7 +613,7 @@ export function extractProfileShareCodeFromHash(hash: string): string | null {
   const clean = hash.startsWith("#") ? hash.slice(1) : hash;
   const params = new URLSearchParams(clean);
   const code = params.get("p");
-  return code && code.startsWith(`${SHARE_CODE_PREFIX}.`) ? code : null;
+  return code && SHARE_CODE_PATTERN.test(code) ? code : null;
 }
 
 // ============================================================================

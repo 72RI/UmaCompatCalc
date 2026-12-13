@@ -5,6 +5,52 @@ import { DEFAULT_LOCALE, isSupportedLocale, type LocaleCode } from "../i18n";
 
 export const CURRENT_SCHEMA_VERSION = 1;
 export const DEFAULT_PROFILE_NAME = "未所持・除外デフォルト";
+export const MAX_PROFILE_NAME_LENGTH = 40;
+
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F]/;
+const utf8EncoderForValidation = new TextEncoder();
+
+/** Count Unicode code points (treats surrogate-pair emoji as 1 char). */
+export function countProfileNameChars(name: string): number {
+  return Array.from(name).length;
+}
+
+/**
+ * Validate and trim a user-supplied profile name.
+ * Rejects empty strings, control characters, and names exceeding 40 characters.
+ */
+export function validateProfileName(raw: string): string {
+  const clean = raw.trim();
+  if (!clean) {
+    throw new Error("プロファイル名が空です。");
+  }
+  if (CONTROL_CHAR_PATTERN.test(clean)) {
+    throw new Error("プロファイル名に制御文字は使用できません。");
+  }
+  if (countProfileNameChars(clean) > MAX_PROFILE_NAME_LENGTH) {
+    throw new Error(
+      `プロファイル名は ${MAX_PROFILE_NAME_LENGTH} 文字以内で入力してください。`,
+    );
+  }
+  if (utf8EncoderForValidation.encode(clean).length > 255) {
+    throw new Error("プロファイル名のバイト長が上限を超えています。");
+  }
+  return clean;
+}
+
+/**
+ * Safely sanitize and truncate an imported/auto-generated profile name to <= 40 chars.
+ */
+export function sanitizeProfileName(raw: string, fallback = "Shared"): string {
+  const stripped = raw.replace(/[\u0000-\u001F\u007F]/g, "").trim();
+  const base = stripped || fallback;
+  const chars = Array.from(base);
+  const sliced =
+    chars.length > MAX_PROFILE_NAME_LENGTH
+      ? chars.slice(0, MAX_PROFILE_NAME_LENGTH).join("").trim()
+      : base;
+  return sliced || fallback;
+}
 
 export type ThemeMode = "system" | "light" | "dark";
 
@@ -162,7 +208,10 @@ export function normalizeUserStore(raw: unknown): UserStoreV1 {
       if (!val || typeof val !== "object") continue;
       const p = val as Record<string, unknown>;
       const id = typeof p.id === "string" && p.id.trim() ? p.id.trim() : key;
-      const name = typeof p.name === "string" && p.name.trim() ? p.name.trim() : id;
+      const name =
+        typeof p.name === "string" && p.name.trim()
+          ? sanitizeProfileName(p.name, id)
+          : sanitizeProfileName(id);
       profiles[id] = {
         id,
         name,

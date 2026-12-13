@@ -1,6 +1,7 @@
 <script lang="ts">
   import { appBridge } from "../lib/appState.svelte";
   import { copyTextToClipboard } from "../lib/clipboard";
+  import { MAX_PROFILE_NAME_LENGTH } from "../store";
   import CharacterGrid from "./CharacterGrid.svelte";
 
   let selectedProfileId = $state("");
@@ -28,7 +29,9 @@
   });
 
   async function onNewProfile(): Promise<void> {
-    const name = window.prompt(appBridge.tr("profile.new_prompt"));
+    const name = window.prompt(
+      `${appBridge.tr("profile.new_prompt")}（最大${MAX_PROFILE_NAME_LENGTH}文字）`,
+    );
     if (!name || !name.trim()) return;
     try {
       const created = await appBridge.controller.createProfile(name.trim());
@@ -48,7 +51,7 @@
   async function onRenameProfile(): Promise<void> {
     if (!activeProfile) return;
     const newName = window.prompt(
-      appBridge.tr("profile.rename_prompt"),
+      `${appBridge.tr("profile.rename_prompt")}（最大${MAX_PROFILE_NAME_LENGTH}文字）`,
       activeProfile.name,
     );
     if (!newName || !newName.trim() || newName.trim() === activeProfile.name) return;
@@ -116,34 +119,71 @@
   }
 
   async function onCopyShareCode(): Promise<void> {
-    if (!activeProfile) return;
-    const code = appBridge.controller.encodeProfileShareCode(activeProfile.id);
+    const code = appBridge.controller.encodeCharacterSelectionShareCode(draftSelected);
     const ok = await copyTextToClipboard(code);
     appBridge.pushToast(
       ok
-        ? `共有コードをコピーしました (${code.length}文字)`
+        ? `共有コードをコピーしました (${code.length}文字 / ${draftSelected.size}人)`
         : "クリップボードへのコピーに失敗しました",
       ok ? "success" : "error",
       3000,
     );
   }
 
-  async function onImportShareCode(): Promise<void> {
-    if (!shareInput.trim()) return;
+  async function onApplyShareCodeToCurrent(): Promise<void> {
+    if (!activeProfile || !shareInput.trim()) return;
     try {
-      const created = await appBridge.controller.importProfileShareCode(
-        shareInput.trim(),
-      );
-      selectedProfileId = created.id;
+      const { profile: updated, unknownIdCount } =
+        await appBridge.controller.applyShareCodeToProfile(
+          activeProfile.id,
+          shareInput.trim(),
+        );
       shareInput = "";
+      const note =
+        unknownIdCount > 0 ? `（※未収録キャラ ${unknownIdCount} 名はスキップ）` : "";
       appBridge.pushToast(
-        `共有コードから「${created.name}」(${created.characters.length}人)を取り込みました`,
+        `「${updated.name}」へ共有コード (${updated.characters.length}人) を反映しました${note}`,
         "success",
+        4000,
       );
     } catch (err) {
       appBridge.pushToast(
         err instanceof Error ? err.message : String(err),
         "error",
+        4500,
+      );
+    }
+  }
+
+  async function onImportShareCodeAsNew(): Promise<void> {
+    if (!shareInput.trim()) return;
+    try {
+      // Validate code before prompting for a name
+      appBridge.controller.decodeProfileShareCode(shareInput.trim());
+      const name = window.prompt(
+        `新規プロファイル名を入力してください（最大${MAX_PROFILE_NAME_LENGTH}文字）:`,
+        "共有プロファイル",
+      );
+      if (name === null) return;
+      const { profile: created, unknownIdCount } =
+        await appBridge.controller.importProfileShareCode(
+          shareInput.trim(),
+          name.trim() || "共有プロファイル",
+        );
+      selectedProfileId = created.id;
+      shareInput = "";
+      const note =
+        unknownIdCount > 0 ? `（※未収録キャラ ${unknownIdCount} 名はスキップ）` : "";
+      appBridge.pushToast(
+        `共有コードから「${created.name}」(${created.characters.length}人)を作成しました${note}`,
+        "success",
+        4000,
+      );
+    } catch (err) {
+      appBridge.pushToast(
+        err instanceof Error ? err.message : String(err),
+        "error",
+        4500,
       );
     }
   }
@@ -224,16 +264,24 @@
     <input
       type="text"
       bind:value={shareInput}
-      placeholder="UMA1.... の共有コードを貼り付けて取り込み"
+      placeholder="UMA01... の共有コードを貼り付けて取り込み"
       class="min-w-56 flex-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
     />
     <button
       type="button"
+      disabled={!shareInput.trim() || !activeProfile}
+      class="rounded border border-slate-300 px-3 py-1.5 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
+      onclick={onApplyShareCodeToCurrent}
+    >
+      現在へ反映
+    </button>
+    <button
+      type="button"
       disabled={!shareInput.trim()}
       class="rounded border border-slate-300 px-3 py-1.5 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
-      onclick={onImportShareCode}
+      onclick={onImportShareCodeAsNew}
     >
-      コード取込
+      新規作成で取込
     </button>
   </section>
 

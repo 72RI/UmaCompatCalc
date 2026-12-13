@@ -2,8 +2,11 @@
 
 import { compareCodePoint } from "../engine/bitset";
 import {
+  countProfileNameChars,
   createId,
   DEFAULT_PROFILE_NAME,
+  MAX_PROFILE_NAME_LENGTH,
+  validateProfileName,
   type SlotDomainSpec,
   type UserProfile,
   type UserStoreV1,
@@ -54,10 +57,7 @@ export class ProfileService {
     characters: Iterable<string> = [],
     note?: string,
   ): UserProfile {
-    const cleanName = name.trim();
-    if (!cleanName) {
-      throw new Error("プロファイル名が空です。");
-    }
+    const cleanName = validateProfileName(name);
     if (this.findProfileByName(cleanName)) {
       throw new Error(`プロファイル「${cleanName}」は既に存在します。`);
     }
@@ -93,10 +93,7 @@ export class ProfileService {
   }
 
   renameProfile(id: string, newName: string): UserProfile {
-    const cleanNew = newName.trim();
-    if (!cleanNew) {
-      throw new Error("プロファイル名が空です。");
-    }
+    const cleanNew = validateProfileName(newName);
     const existing = this.getStore().profiles[id];
     if (!existing) {
       throw new Error(`指定されたプロファイルが見つかりません: ${id}`);
@@ -122,10 +119,20 @@ export class ProfileService {
     if (!src) {
       throw new Error(`指定されたプロファイルが見つかりません: ${id}`);
     }
-    let targetName = (newName ?? `${src.name} (コピー)`).trim();
-    let suffix = 2;
+    if (newName !== undefined) {
+      return this.createProfile(newName, src.characters, src.note);
+    }
+
+    const fitWithSuffix = (base: string, suffix: string): string => {
+      const maxBase = Math.max(1, MAX_PROFILE_NAME_LENGTH - countProfileNameChars(suffix));
+      const trimmedBase = Array.from(base).slice(0, maxBase).join("").trim();
+      return `${trimmedBase}${suffix}`;
+    };
+
+    let targetName = fitWithSuffix(src.name, " (コピー)");
+    let num = 2;
     while (this.findProfileByName(targetName)) {
-      targetName = `${src.name} (コピー ${suffix++})`;
+      targetName = fitWithSuffix(src.name, ` (コピー ${num++})`);
     }
     return this.createProfile(targetName, src.characters, src.note);
   }

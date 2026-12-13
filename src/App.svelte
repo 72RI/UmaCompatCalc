@@ -30,13 +30,23 @@
           }
           const sharedProfileCode = extractProfileShareCodeFromHash(hash);
           if (sharedProfileCode) {
-            const prof =
-              await appBridge.controller.importProfileShareCode(sharedProfileCode);
-            appBridge.pushToast(
-              `共有リンクからプロファイル「${prof.name}」(${prof.characters.length}人)を取り込みました`,
-              "success",
-              4000,
-            );
+            try {
+              const { profile: prof, unknownIdCount } =
+                await appBridge.controller.importProfileShareCode(sharedProfileCode);
+              const note =
+                unknownIdCount > 0 ? `（※未収録 ${unknownIdCount} 名スキップ）` : "";
+              appBridge.pushToast(
+                `共有リンクからプロファイル「${prof.name}」(${prof.characters.length}人)を取り込みました${note}`,
+                "success",
+                4000,
+              );
+            } catch (err) {
+              appBridge.pushToast(
+                err instanceof Error ? err.message : String(err),
+                "error",
+                4500,
+              );
+            }
           }
         }
       } catch (err) {

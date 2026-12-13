@@ -32,6 +32,7 @@ jobs:
           fi
 
           curl -fsSL "$RAW_URL" -o public/data/source.kt
+          node scripts/sync-character-ids.mjs
           UPDATED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           node -e "
             const fs = require('fs');
@@ -53,6 +54,6 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/data/source.kt public/data/version.json
+          git add public/data/source.kt public/data/version.json src/data/character-ids.json
           git commit -m "chore(data): sync Source.kt (${{ steps.sync.outputs.sha }})"
           git push

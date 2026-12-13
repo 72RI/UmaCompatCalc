@@ -1,6 +1,6 @@
 <script lang="ts">
   import { appBridge } from "../lib/appState.svelte";
-  import type { SlotDomainSpec } from "../store";
+  import { MAX_PROFILE_NAME_LENGTH, type SlotDomainSpec } from "../store";
   import CharacterGrid from "./CharacterGrid.svelte";
 
   interface Props {
@@ -67,7 +67,9 @@
       appBridge.pushToast(appBridge.tr("slot.warn_empty_save"), "warning");
       return;
     }
-    const name = window.prompt(appBridge.tr("slot.save_new_prompt"));
+    const name = window.prompt(
+      `${appBridge.tr("slot.save_new_prompt")}（最大${MAX_PROFILE_NAME_LENGTH}文字）`,
+    );
     if (!name || !name.trim()) return;
     try {
       const created = await appBridge.controller.createProfile(

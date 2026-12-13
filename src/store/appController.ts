@@ -4,7 +4,7 @@
  * Any frontend (minimal Svelte 5 UI or future full redesign) can bind cleanly via getSnapshot() + subscribe().
  */
 
-import { DEFAULT_G1_RACES } from "../data";
+import { CHARACTER_ID_LEDGER, DEFAULT_G1_RACES } from "../data";
 import { EngineClient, type SearchResponse } from "../engine/workerClient";
 import type {
   AssignmentTuple,
@@ -23,11 +23,14 @@ import {
   exportBackupJson,
   importBackupJson,
   type ImportResult,
+  type SharedProfilePayload,
 } from "./portability";
 import { ProfileService } from "./profileService";
 import {
+  countProfileNameChars,
   createDefaultUserStore,
   createId,
+  MAX_PROFILE_NAME_LENGTH,
   type AppSettings,
   type SavedSearchQuery,
   type SlotDomainSpec,
@@ -484,20 +487,54 @@ export class AppController {
     if (!prof) {
       throw new Error(`プロファイルが見つかりません: ${profileId}`);
     }
-    return encodeProfileShareCode(prof.name, prof.characters, this.characters);
+    return encodeProfileShareCode(prof.characters, CHARACTER_ID_LEDGER);
   }
 
+  encodeCharacterSelectionShareCode(characters: Iterable<string>): string {
+    return encodeProfileShareCode(characters, CHARACTER_ID_LEDGER);
+  }
+
+  decodeProfileShareCode(code: string): SharedProfilePayload {
+    return decodeProfileShareCode(code, CHARACTER_ID_LEDGER);
+  }
+
+  /**
+   * Apply a decoded character-selection share code onto an existing profile.
+   */
+  async applyShareCodeToProfile(
+    profileId: string,
+    code: string,
+  ): Promise<{ profile: UserProfile; unknownIdCount: number }> {
+    const decoded = decodeProfileShareCode(code, CHARACTER_ID_LEDGER);
+    const profile = await this.updateProfileCharacters(profileId, decoded.characters);
+    return { profile, unknownIdCount: decoded.unknownIdCount };
+  }
+
+  /**
+   * Import a character-selection share code as a newly created profile.
+   */
   async importProfileShareCode(
     code: string,
-    overrideName?: string,
-  ): Promise<UserProfile> {
-    const decoded = decodeProfileShareCode(code, this.characters);
-    let targetName = (overrideName ?? decoded.name).trim() || "Shared";
+    profileName = "共有プロファイル",
+  ): Promise<{ profile: UserProfile; unknownIdCount: number }> {
+    const decoded = decodeProfileShareCode(code, CHARACTER_ID_LEDGER);
+    const baseName = profileName.trim() || "共有プロファイル";
+
+    const fitWithSuffix = (base: string, suffix: string): string => {
+      const maxBase = Math.max(
+        1,
+        MAX_PROFILE_NAME_LENGTH - countProfileNameChars(suffix),
+      );
+      return `${Array.from(base).slice(0, maxBase).join("").trim()}${suffix}`;
+    };
+
+    let targetName = Array.from(baseName).slice(0, MAX_PROFILE_NAME_LENGTH).join("").trim();
     let suffix = 2;
     while (this.profileService.findProfileByName(targetName)) {
-      targetName = `${decoded.name} (${suffix++})`;
+      targetName = fitWithSuffix(baseName, ` (${suffix++})`);
     }
-    return await this.createProfile(targetName, decoded.characters);
+    const profile = await this.createProfile(targetName, decoded.characters);
+    return { profile, unknownIdCount: decoded.unknownIdCount };
   }
 
   dispose(): void {

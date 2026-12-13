@@ -1,8 +1,16 @@
 /** Bundled master datasets (G1 races, race schedule, kana grouping). */
 
+import characterIdsRaw from "./character-ids.json";
 import defaultG1Raw from "./default-g1.json";
 import raceScheduleRaw from "./race-schedule.json";
 import type { G1RaceMap, RaceSchedule } from "../engine/types";
+
+/**
+ * Append-only permanent character ID ledger for share codes.
+ * Indices MUST NEVER be reordered or reused; retired entries become null.
+ */
+export const CHARACTER_ID_LEDGER: readonly (string | null)[] =
+  characterIdsRaw as (string | null)[];
 
 export const DEFAULT_G1_RACES: Readonly<G1RaceMap> = defaultG1Raw as G1RaceMap;
 export const DEFAULT_RACE_SCHEDULE: Readonly<RaceSchedule> =
