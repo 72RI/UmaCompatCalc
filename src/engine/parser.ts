@@ -1,5 +1,6 @@
 /** Parser and diff utility for mee1080/umaishow Source.kt. */
 
+import { CodedError } from "../i18n/codedError";
 import type { ParsedSourceData, SourceDiff } from "./types";
 
 const CHARA_PATTERN = /const\s+val\s+chara\s*:\s*String\s*=\s*"""([\s\S]*?)"""/;
@@ -70,11 +71,19 @@ export function parseElementScores(content: string): Map<string, number> {
 export function parseSourceKt(content: string): ParsedSourceData {
   const characterData = parseCharaData(content);
   if (characterData.size === 0) {
-    throw new Error("Source.kt 内に 'const val chara' の定義が見つかりません。");
+    throw new CodedError(
+      "err.source.missing_chara",
+      undefined,
+      "Source.kt 内に 'const val chara' の定義が見つかりません。",
+    );
   }
   const elementScores = parseElementScores(content);
   if (elementScores.size === 0) {
-    throw new Error("Source.kt 内に 'const val relation' の定義が見つかりません。");
+    throw new CodedError(
+      "err.source.missing_relation",
+      undefined,
+      "Source.kt 内に 'const val relation' の定義が見つかりません。",
+    );
   }
   return {
     characterData,

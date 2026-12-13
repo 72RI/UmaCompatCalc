@@ -1,7 +1,12 @@
 /** Versioned persistence schema for UmaSearch PWA user data. */
 
 import type { SlotNodeId } from "../engine/types";
-import { DEFAULT_LOCALE, isSupportedLocale, type LocaleCode } from "../i18n";
+import {
+  CodedError,
+  detectBrowserLocale,
+  normalizeLocaleCode,
+  type LocaleCode,
+} from "../i18n";
 
 export const CURRENT_SCHEMA_VERSION = 1;
 export const DEFAULT_PROFILE_NAME = "未所持・除外デフォルト";
@@ -22,18 +27,28 @@ export function countProfileNameChars(name: string): number {
 export function validateProfileName(raw: string): string {
   const clean = raw.trim();
   if (!clean) {
-    throw new Error("プロファイル名が空です。");
+    throw new CodedError("err.profile.empty_name", undefined, "プロファイル名が空です。");
   }
   if (CONTROL_CHAR_PATTERN.test(clean)) {
-    throw new Error("プロファイル名に制御文字は使用できません。");
+    throw new CodedError(
+      "err.profile.control_chars",
+      undefined,
+      "プロファイル名に制御文字は使用できません。",
+    );
   }
   if (countProfileNameChars(clean) > MAX_PROFILE_NAME_LENGTH) {
-    throw new Error(
+    throw new CodedError(
+      "err.profile.too_long",
+      { max: MAX_PROFILE_NAME_LENGTH },
       `プロファイル名は ${MAX_PROFILE_NAME_LENGTH} 文字以内で入力してください。`,
     );
   }
   if (utf8EncoderForValidation.encode(clean).length > 255) {
-    throw new Error("プロファイル名のバイト長が上限を超えています。");
+    throw new CodedError(
+      "err.profile.too_many_bytes",
+      undefined,
+      "プロファイル名のバイト長が上限を超えています。",
+    );
   }
   return clean;
 }
@@ -120,13 +135,16 @@ export function createId(): string {
   return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function createDefaultUserStore(nowIso = new Date().toISOString()): UserStoreV1 {
+export function createDefaultUserStore(
+  nowIso = new Date().toISOString(),
+  initialLocale: LocaleCode = detectBrowserLocale(),
+): UserStoreV1 {
   const defaultId = "default-exclude";
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     updatedAt: nowIso,
     settings: {
-      locale: DEFAULT_LOCALE,
+      locale: initialLocale,
       theme: "system",
       useRaceBonus: false,
       instantSearch: false,
@@ -185,7 +203,7 @@ export function normalizeUserStore(raw: unknown): UserStoreV1 {
       : {};
 
   const settings: AppSettings = {
-    locale: isSupportedLocale(rawSettings.locale) ? rawSettings.locale : base.settings.locale,
+    locale: normalizeLocaleCode(rawSettings.locale) ?? base.settings.locale,
     theme: isThemeMode(rawSettings.theme) ? rawSettings.theme : base.settings.theme,
     useRaceBonus:
       typeof rawSettings.useRaceBonus === "boolean"

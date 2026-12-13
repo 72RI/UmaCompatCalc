@@ -24,7 +24,7 @@
             type="button"
             class="shrink-0 text-xs opacity-70 hover:opacity-100"
             onclick={() => appBridge.dismissToast(toast.id)}
-            aria-label="閉じる"
+            aria-label={appBridge.tr("common.close")}
           >
             ✕
           </button>

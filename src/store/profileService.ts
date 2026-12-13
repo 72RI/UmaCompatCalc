@@ -1,6 +1,7 @@
 /** Character profile CRUD, global exclusion, and slot domain resolution. */
 
 import { compareCodePoint } from "../engine/bitset";
+import { CodedError } from "../i18n";
 import {
   countProfileNameChars,
   createId,
@@ -59,7 +60,11 @@ export class ProfileService {
   ): UserProfile {
     const cleanName = validateProfileName(name);
     if (this.findProfileByName(cleanName)) {
-      throw new Error(`プロファイル「${cleanName}」は既に存在します。`);
+      throw new CodedError(
+        "err.profile.duplicate",
+        { name: cleanName },
+        `プロファイル「${cleanName}」は既に存在します。`,
+      );
     }
 
     const profile: UserProfile = {
@@ -80,7 +85,11 @@ export class ProfileService {
   ): UserProfile {
     const existing = this.getStore().profiles[id];
     if (!existing) {
-      throw new Error(`指定されたプロファイルが見つかりません: ${id}`);
+      throw new CodedError(
+        "err.profile.not_found",
+        undefined,
+        `指定されたプロファイルが見つかりません: ${id}`,
+      );
     }
     const updated: UserProfile = {
       ...existing,
@@ -96,14 +105,22 @@ export class ProfileService {
     const cleanNew = validateProfileName(newName);
     const existing = this.getStore().profiles[id];
     if (!existing) {
-      throw new Error(`指定されたプロファイルが見つかりません: ${id}`);
+      throw new CodedError(
+        "err.profile.not_found",
+        undefined,
+        `指定されたプロファイルが見つかりません: ${id}`,
+      );
     }
     if (existing.name === cleanNew) {
       return existing;
     }
     const dup = this.findProfileByName(cleanNew);
     if (dup && dup.id !== id) {
-      throw new Error(`プロファイル「${cleanNew}」は既に存在します。`);
+      throw new CodedError(
+        "err.profile.duplicate",
+        { name: cleanNew },
+        `プロファイル「${cleanNew}」は既に存在します。`,
+      );
     }
     const updated: UserProfile = {
       ...existing,
@@ -117,7 +134,11 @@ export class ProfileService {
   duplicateProfile(id: string, newName?: string): UserProfile {
     const src = this.getStore().profiles[id];
     if (!src) {
-      throw new Error(`指定されたプロファイルが見つかりません: ${id}`);
+      throw new CodedError(
+        "err.profile.not_found",
+        undefined,
+        `指定されたプロファイルが見つかりません: ${id}`,
+      );
     }
     if (newName !== undefined) {
       return this.createProfile(newName, src.characters, src.note);
@@ -174,7 +195,11 @@ export class ProfileService {
   ): { profile: UserProfile; addedCount: number } {
     const existing = this.getStore().profiles[id];
     if (!existing) {
-      throw new Error(`指定されたプロファイルが見つかりません: ${id}`);
+      throw new CodedError(
+        "err.profile.not_found",
+        undefined,
+        `指定されたプロファイルが見つかりません: ${id}`,
+      );
     }
     const merged = new Set(existing.characters);
     const before = merged.size;

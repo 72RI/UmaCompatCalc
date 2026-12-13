@@ -68,7 +68,7 @@
       return;
     }
     const name = window.prompt(
-      `${appBridge.tr("slot.save_new_prompt")}（最大${MAX_PROFILE_NAME_LENGTH}文字）`,
+      `${appBridge.tr("slot.save_new_prompt")}${appBridge.tr("common.max_chars_hint", { max: MAX_PROFILE_NAME_LENGTH })}`,
     );
     if (!name || !name.trim()) return;
     try {
@@ -85,10 +85,7 @@
         "success",
       );
     } catch (err) {
-      appBridge.pushToast(
-        err instanceof Error ? err.message : String(err),
-        "error",
-      );
+      appBridge.pushToast(appBridge.formatError(err), "error");
     }
   }
 </script>

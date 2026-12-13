@@ -87,7 +87,7 @@
     const changed = await appBridge.controller.resetCharacterG1Races(targetChara);
     if (changed) {
       appBridge.pushToast(
-        `「${appBridge.trChara(targetChara)}」をデフォルトG1定義に戻しました`,
+        appBridge.tr("g1.reset_toast", { chara: appBridge.trChara(targetChara) }),
         "info",
       );
     }
@@ -96,7 +96,7 @@
   async function onExportG1Json(): Promise<void> {
     const json = appBridge.controller.exportEffectiveG1Json();
     await saveBackupViaFilePicker(json, "default-g1.json");
-    appBridge.pushToast("G1レースJSONを書き出しました", "success");
+    appBridge.pushToast(appBridge.tr("g1.exported_toast"), "success");
   }
 </script>
 
@@ -141,7 +141,7 @@
           class="rounded border border-amber-500 px-2.5 py-1.5 text-amber-600 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-amber-950/40"
           onclick={onResetCurrent}
         >
-          デフォルトに戻す
+          {appBridge.tr("g1.reset_default")}
         </button>
       {/if}
       <button
@@ -149,7 +149,7 @@
         class="rounded border border-slate-300 px-2.5 py-1.5 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
         onclick={onExportG1Json}
       >
-        JSON書出
+        {appBridge.tr("g1.export_json")}
       </button>
       <button
         type="button"

@@ -212,7 +212,7 @@
         if (reqSeq !== searchSeq) return;
         appBridge.pushToast(
           appBridge.tr("toast.search_error", {
-            message: err instanceof Error ? err.message : String(err),
+            message: appBridge.formatError(err),
           }),
           "error",
           5000,
@@ -291,7 +291,7 @@
     domainSlots = {};
     fixedSlots = { 2: v2, 3: v3, 4: v4, 5: v5, 6: v6, 7: v7 };
     detailResult = null;
-    appBridge.pushToast("盤面にこの編成を読み込みました", "info", 2000);
+    appBridge.pushToast(appBridge.tr("toast.board_loaded"), "info", 2000);
   }
 
   async function copyShareUrl(): Promise<void> {
@@ -307,9 +307,7 @@
     const url = `${window.location.origin}${window.location.pathname}${hash}`;
     const ok = await copyTextToClipboard(url);
     appBridge.pushToast(
-      ok
-        ? "探索条件の共有URLをコピーしました"
-        : "クリップボードへのコピーに失敗しました",
+      ok ? appBridge.tr("toast.url_copied") : appBridge.tr("toast.copy_failed"),
       ok ? "success" : "error",
       2500,
     );
@@ -317,10 +315,19 @@
 
   async function copyResultText(res: SearchResult): Promise<void> {
     const [v1, v2, v3, v4, v5, v6, v7] = res.assignment.map((c) => appBridge.trChara(c));
-    const text = `相性: ${res.score} | 子:${v1} / 親1:${v2}(${v4},${v5}) / 親2:${v3}(${v6},${v7})`;
+    const text = appBridge.tr("search.copy_tree_format", {
+      score: res.score,
+      v1,
+      v2,
+      v3,
+      v4,
+      v5,
+      v6,
+      v7,
+    });
     const ok = await copyTextToClipboard(text);
     appBridge.pushToast(
-      ok ? "編成テキストをコピーしました" : "クリップボードへのコピーに失敗しました",
+      ok ? appBridge.tr("toast.tree_copied") : appBridge.tr("toast.copy_failed"),
       ok ? "success" : "error",
       2000,
     );
@@ -435,7 +442,7 @@
               class="shrink-0 rounded border border-slate-300 px-2 py-1.5 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
               onclick={() => (activeModalSlot = slot.nodeId)}
             >
-              候補
+              {appBridge.tr("search.slot_btn")}
             </button>
           </div>
         {/each}
@@ -475,7 +482,7 @@
               class="shrink-0 rounded border border-slate-300 px-2 py-1.5 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
               onclick={() => (activeModalSlot = slot.nodeId)}
             >
-              候補
+              {appBridge.tr("search.slot_btn")}
             </button>
           </div>
         {/each}
@@ -497,11 +504,11 @@
         class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
         onclick={copyShareUrl}
       >
-        条件URLをコピー
+        {appBridge.tr("search.copy_url")}
       </button>
       {#if validation.errorCells.size > 0}
         <span class="text-xs font-semibold text-rose-500">
-          同じ系統・親内に重複キャラが固定されています
+          {appBridge.tr("search.dup_error")}
         </span>
       {:else if rootChar && !searching && lastElapsedMs !== null && results.length === 0}
         <span class="text-xs font-semibold text-amber-600 dark:text-amber-400">
@@ -512,7 +519,10 @@
         {#if searching}
           {appBridge.tr("search.searching")}
         {:else if lastElapsedMs !== null}
-          {results.length} 件 / {lastElapsedMs.toFixed(2)} ms
+          {appBridge.tr("search.status_summary", {
+            count: results.length,
+            ms: lastElapsedMs.toFixed(2),
+          })}
         {/if}
       </span>
     </div>
@@ -624,20 +634,24 @@
       {#if detailBreakdown}
         <div class="mb-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950">
           <p class="mb-2 font-bold">
-            スコア内訳: 基礎相性 {detailBreakdown.baseCompat} + G1ボーナス {detailBreakdown.raceBonusTotal} = {detailBreakdown.total}
+            {appBridge.tr("detail.breakdown_header", {
+              base: detailBreakdown.baseCompat,
+              bonus: detailBreakdown.raceBonusTotal,
+              total: detailBreakdown.total,
+            })}
           </p>
           <div class="grid grid-cols-2 gap-1 text-[11px] text-slate-600 dark:text-slate-400">
-            <span>子–親1: {detailBreakdown.childParent1}</span>
-            <span>子–親2: {detailBreakdown.childParent2}</span>
-            <span>親1–親2: {detailBreakdown.parent1Parent2}</span>
-            <span>子–親1–祖1: {detailBreakdown.leftGrand1}</span>
-            <span>子–親1–祖2: {detailBreakdown.leftGrand2}</span>
-            <span>子–親2–祖3: {detailBreakdown.rightGrand3}</span>
-            <span>子–親2–祖4: {detailBreakdown.rightGrand4}</span>
+            <span>{appBridge.tr("detail.pair_c_p1", { score: detailBreakdown.childParent1 })}</span>
+            <span>{appBridge.tr("detail.pair_c_p2", { score: detailBreakdown.childParent2 })}</span>
+            <span>{appBridge.tr("detail.pair_p1_p2", { score: detailBreakdown.parent1Parent2 })}</span>
+            <span>{appBridge.tr("detail.pair_c_p1_g1", { score: detailBreakdown.leftGrand1 })}</span>
+            <span>{appBridge.tr("detail.pair_c_p1_g2", { score: detailBreakdown.leftGrand2 })}</span>
+            <span>{appBridge.tr("detail.pair_c_p2_g3", { score: detailBreakdown.rightGrand3 })}</span>
+            <span>{appBridge.tr("detail.pair_c_p2_g4", { score: detailBreakdown.rightGrand4 })}</span>
           </div>
           {#if detailBreakdown.racePairs.some((p) => p.commonRaces.length > 0)}
             <div class="mt-2 border-t border-slate-200 pt-2 dark:border-slate-800">
-              <p class="mb-1 font-semibold">共通G1レース (有効時 +3/勝):</p>
+              <p class="mb-1 font-semibold">{appBridge.tr("detail.common_g1_title")}</p>
               <ul class="space-y-1 text-[11px]">
                 {#each detailBreakdown.racePairs as rp}
                   {#if rp.commonRaces.length > 0}
@@ -664,14 +678,14 @@
           class="rounded border border-slate-300 px-3 py-1.5 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
           onclick={() => copyResultText(res)}
         >
-          テキストコピー
+          {appBridge.tr("detail.copy_text")}
         </button>
         <button
           type="button"
           class="rounded border border-cyan-600 px-3 py-1.5 text-xs text-cyan-700 hover:bg-cyan-50 dark:text-cyan-400 dark:hover:bg-cyan-950"
           onclick={() => loadResultIntoBoard(res)}
         >
-          盤面に読み込む
+          {appBridge.tr("detail.load_to_board")}
         </button>
         <button
           type="button"

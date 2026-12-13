@@ -13,7 +13,7 @@ import type {
   SearchPuzzlePathOptions,
   SourceDiff,
 } from "../engine/types";
-import { I18nService, type LocaleCode } from "../i18n";
+import { CodedError, I18nService, type LocaleCode } from "../i18n";
 import { SourceSyncService, type FetchLike, type SyncOutcome } from "../sync/sourceSync";
 import { StorageAdapter, type PersistenceStatus } from "./db";
 import { G1RaceService, type PeriodConflict, type RegistrationProgress } from "./g1Service";
@@ -485,7 +485,11 @@ export class AppController {
   encodeProfileShareCode(profileId: string): string {
     const prof = this.profileService.getProfile(profileId);
     if (!prof) {
-      throw new Error(`プロファイルが見つかりません: ${profileId}`);
+      throw new CodedError(
+        "err.profile.not_found",
+        undefined,
+        `プロファイルが見つかりません: ${profileId}`,
+      );
     }
     return encodeProfileShareCode(prof.characters, CHARACTER_ID_LEDGER);
   }
@@ -515,10 +519,11 @@ export class AppController {
    */
   async importProfileShareCode(
     code: string,
-    profileName = "共有プロファイル",
+    profileName?: string,
   ): Promise<{ profile: UserProfile; unknownIdCount: number }> {
     const decoded = decodeProfileShareCode(code, CHARACTER_ID_LEDGER);
-    const baseName = profileName.trim() || "共有プロファイル";
+    const defaultName = this.i18n.tr("profile.default_shared_name");
+    const baseName = (profileName ?? "").trim() || defaultName;
 
     const fitWithSuffix = (base: string, suffix: string): string => {
       const maxBase = Math.max(

@@ -264,7 +264,8 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
     expect(legacyRes.importedProfiles).toBe(2);
     expect(legacyRes.importedG1Overrides).toBe(1);
     const snap = ctrl.getSnapshot();
-    expect(snap.locale).toBe("zh");
+    // Legacy desktop "zh" migrates cleanly to zh-CN (or zh-TW if browser is zh-TW)
+    expect(["zh-CN", "zh-TW"]).toContain(snap.locale);
     expect(snap.settings.useRaceBonus).toBe(true);
     expect(snap.g1RaceOverrides["アーモンドアイ"]).toBeUndefined();
     expect(snap.g1RaceOverrides["アグネスタキオン"]).toEqual(["日本ダービー", "皐月賞"]);
@@ -306,16 +307,23 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
   it("translates UI/data strings in ja/en/zh with fallback and groups kana rows", () => {
     const i18n = new I18nService("ja");
     expect(i18n.tr("search.submit")).toBe("探索");
-    expect(i18n.tr("toast.slot_set", { slot: "親1", count: 5 })).toBe(
-      "親1 に 5 人の候補を設定しました",
+    expect(i18n.tr("profile.saved_toast", { name: "未所持", count: 5 })).toBe(
+      "プロファイル「未所持」(5人)を保存しました",
     );
 
     i18n.setLocale("en");
     expect(i18n.tr("search.submit")).toBe("Search");
     expect(i18n.trGrade("クラシック級")).toBe("Classic");
     expect(i18n.trKanaRow("カ行")).toBe("Ka-row");
-    // Unlocalized keys safely fall back to Japanese
-    expect(i18n.tr("toast.search_finished")).toBe("探索を終了しました");
+    expect(i18n.tr("toast.no_results")).toBe("No valid combinations found.");
+
+    i18n.setLocale("zh-TW");
+    expect(i18n.trGrade("クラシック級")).toBe("經典級");
+    i18n.setLocale("zh-CN");
+    expect(i18n.trGrade("クラシック級")).toBe("经典级");
+    i18n.setLocale("ko");
+    expect(i18n.trGrade("クラシック級")).toBe("클래식급");
+    i18n.setLocale("en");
 
     // External override takes highest priority
     i18n.setLocaleOverride("en", {

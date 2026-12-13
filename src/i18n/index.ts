@@ -1,46 +1,143 @@
-/** Internationalization service (ja / en / zh) ported from core/i18n.py. */
+/**
+ * 5-language Internationalization & Help service (ja / en / zh-TW / zh-CN / ko).
+ * Supports automatic browser language detection (fallback: "en"), legacy "zh" migration,
+ * CodedError localization, external JSON overrides, and structured 3-page help documents.
+ */
 
-import builtinRaw from "./builtin.json";
+import { isCodedError } from "./codedError";
+import helpEn from "./help/en.json";
+import helpJa from "./help/ja.json";
+import helpKo from "./help/ko.json";
+import helpZhCn from "./help/zh-CN.json";
+import helpZhTw from "./help/zh-TW.json";
+import localeEn from "./locales/en.json";
+import localeJa from "./locales/ja.json";
+import localeKo from "./locales/ko.json";
+import localeZhCn from "./locales/zh-CN.json";
+import localeZhTw from "./locales/zh-TW.json";
+import type {
+  DataCategory,
+  HelpLocaleBundle,
+  HelpPageDoc,
+  HelpPageId,
+  LocaleCode,
+  LocaleDataBundle,
+  LocaleOverridePayload,
+} from "./types";
 
-export type LocaleCode = "ja" | "en" | "zh";
-export type DataCategory = "chara" | "race" | "grade" | "period" | "kana_row";
-
-export interface LocaleOverridePayload {
-  ui?: Record<string, string>;
-  chara?: Record<string, string>;
-  race?: Record<string, string>;
-  grade?: Record<string, string>;
-  period?: Record<string, string>;
-  kana_row?: Record<string, string>;
-}
-
-interface BuiltinI18nFile {
-  supportedLocales: Record<LocaleCode, string>;
-  ui: Record<string, [string, string, string]>;
-  data: Record<DataCategory, Record<string, [string, string, string]>>;
-}
-
-const BUILTIN = builtinRaw as unknown as BuiltinI18nFile;
+export * from "./codedError";
+export * from "./types";
 
 export const DEFAULT_LOCALE: LocaleCode = "ja";
-export const SUPPORTED_LOCALES: Readonly<Record<LocaleCode, string>> =
-  BUILTIN.supportedLocales;
+export const FALLBACK_BROWSER_LOCALE: LocaleCode = "en";
 
-const LOCALE_INDEX: Readonly<Record<LocaleCode, 0 | 1 | 2>> = {
-  ja: 0,
-  en: 1,
-  zh: 2,
+export const SUPPORTED_LOCALES: Readonly<Record<LocaleCode, string>> = {
+  ja: "日本語",
+  en: "English",
+  "zh-TW": "繁體中文",
+  "zh-CN": "简体中文",
+  ko: "한국어",
+};
+
+export const SUPPORTED_LOCALE_CODES: readonly LocaleCode[] = [
+  "ja",
+  "en",
+  "zh-TW",
+  "zh-CN",
+  "ko",
+];
+
+export const LOCALE_BUNDLES: Readonly<Record<LocaleCode, LocaleDataBundle>> = {
+  ja: localeJa as LocaleDataBundle,
+  en: localeEn as LocaleDataBundle,
+  "zh-TW": localeZhTw as LocaleDataBundle,
+  "zh-CN": localeZhCn as LocaleDataBundle,
+  ko: localeKo as LocaleDataBundle,
+};
+
+export const HELP_BUNDLES: Readonly<Record<LocaleCode, HelpLocaleBundle>> = {
+  ja: helpJa as HelpLocaleBundle,
+  en: helpEn as HelpLocaleBundle,
+  "zh-TW": helpZhTw as HelpLocaleBundle,
+  "zh-CN": helpZhCn as HelpLocaleBundle,
+  ko: helpKo as HelpLocaleBundle,
 };
 
 export function isSupportedLocale(code: unknown): code is LocaleCode {
-  return typeof code === "string" && Object.prototype.hasOwnProperty.call(SUPPORTED_LOCALES, code);
+  return (
+    typeof code === "string" &&
+    Object.prototype.hasOwnProperty.call(SUPPORTED_LOCALES, code)
+  );
+}
+
+function matchSingleLanguageTag(tag: string): LocaleCode | null {
+  const norm = tag.trim().toLowerCase().replace(/_/g, "-");
+  if (!norm) return null;
+  if (norm === "ja" || norm.startsWith("ja-")) return "ja";
+  if (norm === "ko" || norm.startsWith("ko-")) return "ko";
+  if (norm === "en" || norm.startsWith("en-")) return "en";
+  if (norm === "zh" || norm.startsWith("zh-")) {
+    if (
+      norm.includes("-tw") ||
+      norm.includes("-hk") ||
+      norm.includes("-mo") ||
+      norm.includes("-hant")
+    ) {
+      return "zh-TW";
+    }
+    return "zh-CN";
+  }
+  return null;
+}
+
+function readNavigatorLanguages(): readonly string[] {
+  if (typeof navigator === "undefined") return [];
+  if (Array.isArray(navigator.languages) && navigator.languages.length > 0) {
+    return navigator.languages;
+  }
+  if (typeof navigator.language === "string" && navigator.language) {
+    return [navigator.language];
+  }
+  return [];
 }
 
 /**
- * 2-tier i18n manager: external JSON override -> builtin locale -> builtin ja -> key.
+ * Detect initial locale from browser language preferences.
+ * Unsupported languages fall back to "en" (English).
+ */
+export function detectBrowserLocale(
+  languages?: readonly string[],
+): LocaleCode {
+  const candidates = languages ?? readNavigatorLanguages();
+  for (const tag of candidates) {
+    const matched = matchSingleLanguageTag(tag);
+    if (matched) return matched;
+  }
+  return FALLBACK_BROWSER_LOCALE;
+}
+
+/**
+ * Normalize a persisted or imported locale code (migrating legacy "zh" -> "zh-TW" or "zh-CN").
+ */
+export function normalizeLocaleCode(
+  raw: unknown,
+  browserLanguages?: readonly string[],
+): LocaleCode | null {
+  if (isSupportedLocale(raw)) return raw;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().toLowerCase().replace(/_/g, "-");
+  if (trimmed === "zh") {
+    const detected = detectBrowserLocale(browserLanguages);
+    return detected === "zh-TW" ? "zh-TW" : "zh-CN";
+  }
+  return matchSingleLanguageTag(trimmed);
+}
+
+/**
+ * 2-tier i18n manager: external JSON override -> selected locale bundle -> en/ja fallback -> key.
  */
 export class I18nService {
-  private locale: LocaleCode = DEFAULT_LOCALE;
+  private locale: LocaleCode;
   private uiOverrides = new Map<LocaleCode, Record<string, string>>();
   private dataOverrides = new Map<
     LocaleCode,
@@ -56,7 +153,8 @@ export class I18nService {
   }
 
   setLocale(code: string): LocaleCode {
-    this.locale = isSupportedLocale(code) ? code : DEFAULT_LOCALE;
+    const resolved = normalizeLocaleCode(code);
+    this.locale = resolved ?? FALLBACK_BROWSER_LOCALE;
     return this.locale;
   }
 
@@ -89,17 +187,12 @@ export class I18nService {
 
   tr(key: string, params?: Record<string, string | number>): string {
     const loc = this.locale;
-    let text = this.uiOverrides.get(loc)?.[key];
-
-    if (!text) {
-      const entry = BUILTIN.ui[key];
-      if (entry) {
-        const idx = LOCALE_INDEX[loc];
-        text = entry[idx] || entry[0] || key;
-      } else {
-        text = key;
-      }
-    }
+    let text =
+      this.uiOverrides.get(loc)?.[key] ||
+      LOCALE_BUNDLES[loc]?.ui[key] ||
+      LOCALE_BUNDLES.en.ui[key] ||
+      LOCALE_BUNDLES.ja.ui[key] ||
+      key;
 
     if (!params) return text;
     return text.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, name: string) => {
@@ -117,11 +210,9 @@ export class I18nService {
     const overridden = this.dataOverrides.get(loc)?.[category]?.[name];
     if (overridden) return overridden;
 
-    const entry = BUILTIN.data[category]?.[name];
-    if (entry) {
-      const idx = LOCALE_INDEX[loc];
-      return entry[idx] || entry[0] || name;
-    }
+    const localized = LOCALE_BUNDLES[loc]?.data[category]?.[name];
+    if (localized) return localized;
+
     return name;
   }
 
@@ -143,5 +234,19 @@ export class I18nService {
 
   trKanaRow(name: string): string {
     return this.trData("kana_row", name);
+  }
+
+  formatError(err: unknown): string {
+    if (isCodedError(err)) {
+      return this.tr(err.code, err.params);
+    }
+    if (err instanceof Error) {
+      return err.message;
+    }
+    return String(err);
+  }
+
+  getHelpPage(pageId: HelpPageId): HelpPageDoc {
+    return HELP_BUNDLES[this.locale]?.[pageId] ?? HELP_BUNDLES.en[pageId];
   }
 }

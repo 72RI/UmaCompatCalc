@@ -6,6 +6,7 @@
 
 import { diffCharaData, parseCharaData, parseSourceKt } from "../engine/parser";
 import type { SourceDiff } from "../engine/types";
+import { CodedError } from "../i18n/codedError";
 import type { StorageAdapter } from "../store/db";
 import type { CachedSourceRecord } from "../store/schema";
 
@@ -137,8 +138,11 @@ export class SourceSyncService {
           fromCache: true,
         };
       }
-      throw new Error(
-        `Source.kt の読み込みに失敗しました: ${err instanceof Error ? err.message : String(err)}`,
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new CodedError(
+        "err.source.load_failed",
+        { detail },
+        `Source.kt の読み込みに失敗しました: ${detail}`,
       );
     }
   }
@@ -155,7 +159,11 @@ export class SourceSyncService {
 
     const res = await this.fetchFn(REMOTE_RAW_SOURCE_URL, { cache: "no-store" });
     if (!res.ok) {
-      throw new Error(`GitHub からの Source.kt 取得に失敗しました (HTTP ${res.status})`);
+      throw new CodedError(
+        "err.source.fetch_http",
+        { status: res.status },
+        `GitHub からの Source.kt 取得に失敗しました (HTTP ${res.status})`,
+      );
     }
     const content = await res.text();
     // Throws if format is invalid

@@ -1,0 +1,149 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_RACE_SCHEDULE, GRADE_TAB_ORDER, KANA_ROWS } from "../src/data";
+import {
+  CodedError,
+  detectBrowserLocale,
+  HELP_BUNDLES,
+  I18nService,
+  LOCALE_BUNDLES,
+  normalizeLocaleCode,
+  SUPPORTED_LOCALE_CODES,
+  type HelpPageId,
+} from "../src/i18n";
+import {
+  decodeProfileShareCode,
+  encodeProfileShareCode,
+  validateProfileName,
+} from "../src/store";
+
+function extractPlaceholders(str: string): string[] {
+  const matches = str.match(/\{[a-zA-Z0-9_]+\}/g) ?? [];
+  return Array.from(new Set(matches)).sort();
+}
+
+describe("5-Language i18n, Help Docs, Browser Detection, and CodedError", () => {
+  it("has 100% key parity, non-empty values, and matching placeholders across all 5 locales", () => {
+    const baseUi = LOCALE_BUNDLES.ja.ui;
+    const baseKeys = Object.keys(baseUi).sort();
+    expect(baseKeys.length).toBeGreaterThan(100);
+
+    for (const locale of SUPPORTED_LOCALE_CODES) {
+      const ui = LOCALE_BUNDLES[locale].ui;
+      expect(Object.keys(ui).sort(), `${locale} UI key set`).toEqual(baseKeys);
+      for (const key of baseKeys) {
+        const val = ui[key];
+        expect(val.trim().length, `${locale}:${key} non-empty`).toBeGreaterThan(0);
+        expect(
+          extractPlaceholders(val),
+          `${locale}:${key} placeholders match ja`,
+        ).toEqual(extractPlaceholders(baseUi[key]));
+      }
+    }
+  });
+
+  it("covers all grades, race periods, and kana rows in all 5 locales", () => {
+    const allPeriods = new Set<string>();
+    for (const periods of Object.values(DEFAULT_RACE_SCHEDULE)) {
+      for (const p of Object.keys(periods)) allPeriods.add(p);
+    }
+
+    for (const locale of SUPPORTED_LOCALE_CODES) {
+      const data = LOCALE_BUNDLES[locale].data;
+      for (const grade of GRADE_TAB_ORDER) {
+        expect(data.grade?.[grade]?.trim().length, `${locale} grade ${grade}`).toBeGreaterThan(0);
+      }
+      for (const period of allPeriods) {
+        expect(data.period?.[period]?.trim().length, `${locale} period ${period}`).toBeGreaterThan(0);
+      }
+      for (const [rowName] of KANA_ROWS) {
+        expect(data.kana_row?.[rowName]?.trim().length, `${locale} kana ${rowName}`).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it("has complete, structurally identical 3-page help documents across all 5 locales", () => {
+    const pages: HelpPageId[] = ["search", "profiles", "g1"];
+    for (const page of pages) {
+      const jaDoc = HELP_BUNDLES.ja[page];
+      for (const locale of SUPPORTED_LOCALE_CODES) {
+        const doc = HELP_BUNDLES[locale][page];
+        expect(doc.title.trim().length, `${locale}:${page} title`).toBeGreaterThan(0);
+        expect(doc.lead.trim().length, `${locale}:${page} lead`).toBeGreaterThan(0);
+        expect(doc.quickStart.length, `${locale}:${page} quickStart len`).toBe(
+          jaDoc.quickStart.length,
+        );
+        expect(doc.sections.length, `${locale}:${page} sections len`).toBe(
+          jaDoc.sections.length,
+        );
+
+        doc.sections.forEach((sec, idx) => {
+          const ref = jaDoc.sections[idx];
+          expect(sec.heading.trim().length, `${locale}:${page}:sec${idx} heading`).toBeGreaterThan(0);
+          expect(sec.recipes?.length ?? 0, `${locale}:${page}:sec${idx} recipes`).toBe(
+            ref.recipes?.length ?? 0,
+          );
+          expect(sec.items?.length ?? 0, `${locale}:${page}:sec${idx} items`).toBe(
+            ref.items?.length ?? 0,
+          );
+          expect(sec.notes?.length ?? 0, `${locale}:${page}:sec${idx} notes`).toBe(
+            ref.notes?.length ?? 0,
+          );
+        });
+      }
+    }
+  });
+
+  it("auto-detects browser language across 5 locales and falls back to English for unsupported languages", () => {
+    expect(detectBrowserLocale(["ja-JP", "en-US"])).toBe("ja");
+    expect(detectBrowserLocale(["en-GB"])).toBe("en");
+    expect(detectBrowserLocale(["zh-TW"])).toBe("zh-TW");
+    expect(detectBrowserLocale(["zh-HK"])).toBe("zh-TW");
+    expect(detectBrowserLocale(["zh-Hant-TW"])).toBe("zh-TW");
+    expect(detectBrowserLocale(["zh-CN"])).toBe("zh-CN");
+    expect(detectBrowserLocale(["zh-SG"])).toBe("zh-CN");
+    expect(detectBrowserLocale(["zh-Hans"])).toBe("zh-CN");
+    expect(detectBrowserLocale(["ko-KR"])).toBe("ko");
+    // Unsupported languages fall back to English
+    expect(detectBrowserLocale(["fr-FR", "de-DE"])).toBe("en");
+    expect(detectBrowserLocale([])).toBe("en");
+  });
+
+  it("migrates legacy 'zh' locale code cleanly to zh-TW or zh-CN", () => {
+    expect(normalizeLocaleCode("zh", ["zh-TW"])).toBe("zh-TW");
+    expect(normalizeLocaleCode("zh", ["zh-HK"])).toBe("zh-TW");
+    expect(normalizeLocaleCode("zh", ["zh-CN"])).toBe("zh-CN");
+    expect(normalizeLocaleCode("zh", ["ja-JP"])).toBe("zh-CN");
+    expect(normalizeLocaleCode("ko")).toBe("ko");
+    expect(normalizeLocaleCode("unknown")).toBeNull();
+  });
+
+  it("formats CodedError instances cleanly across all 5 languages", () => {
+    const validCode = encodeProfileShareCode(["ホッコータルマエ"]);
+    let futureErr: unknown;
+    try {
+      decodeProfileShareCode(`UMA99${validCode.slice(5)}`);
+    } catch (e) {
+      futureErr = e;
+    }
+    expect(futureErr).toBeInstanceOf(CodedError);
+
+    let tooLongErr: unknown;
+    try {
+      validateProfileName("a".repeat(41));
+    } catch (e) {
+      tooLongErr = e;
+    }
+    expect(tooLongErr).toBeInstanceOf(CodedError);
+
+    for (const locale of SUPPORTED_LOCALE_CODES) {
+      const i18n = new I18nService(locale);
+      const msg1 = i18n.formatError(futureErr);
+      expect(msg1).toContain("v99");
+      expect(msg1).not.toContain("err.");
+
+      const msg2 = i18n.formatError(tooLongErr);
+      expect(msg2).toContain("40");
+      expect(msg2).not.toContain("err.");
+    }
+  });
+});

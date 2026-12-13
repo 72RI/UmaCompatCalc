@@ -4,6 +4,7 @@
  */
 
 import { registerSW } from "virtual:pwa-register";
+import type { HelpPageDoc, HelpPageId } from "../i18n";
 import {
   AppController,
   type AppSnapshot,
@@ -72,6 +73,16 @@ class ReactiveAppBridge {
   trKanaRow(name: string): string {
     void this.snap.locale;
     return this.controller.i18n.trKanaRow(name);
+  }
+
+  formatError(err: unknown): string {
+    void this.snap.locale;
+    return this.controller.i18n.formatError(err);
+  }
+
+  getHelpPage(pageId: HelpPageId): HelpPageDoc {
+    void this.snap.locale;
+    return this.controller.i18n.getHelpPage(pageId);
   }
 
   async init(): Promise<void> {
@@ -167,12 +178,12 @@ class ReactiveAppBridge {
         onNeedRefresh: () => {
           this.pwaNeedRefresh = true;
           this.pushToast(
-            "新しいバージョンのアプリが利用可能です。",
+            this.tr("toast.pwa_update_available"),
             "info",
             0,
             [
               {
-                label: "更新して再読み込み",
+                label: this.tr("toast.pwa_update_action"),
                 onClick: () => this.applyPwaUpdate(),
               },
             ],

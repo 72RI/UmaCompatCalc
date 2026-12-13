@@ -20,7 +20,7 @@
   async function onExportBackup(): Promise<void> {
     const json = appBridge.controller.exportBackup();
     await saveBackupViaFilePicker(json, "umasearch-backup.json");
-    appBridge.pushToast("バックアップJSONを保存しました", "success");
+    appBridge.pushToast(appBridge.tr("toast.backup_saved"), "success");
   }
 
   async function onImportBackupFile(e: Event): Promise<void> {
@@ -33,19 +33,19 @@
       const res = await appBridge.controller.importBackup(text, "merge");
       const fmt =
         res.sourceFormat === "legacy-desktop"
-          ? "デスクトップ版 settings.json"
-          : "PWAバックアップ";
+          ? appBridge.tr("toast.backup_format_legacy")
+          : appBridge.tr("toast.backup_format_pwa");
       appBridge.pushToast(
-        `${fmt} を取り込みました (プロファイル:${res.importedProfiles}件, G1差分:${res.importedG1Overrides}件)`,
+        appBridge.tr("toast.backup_imported", {
+          format: fmt,
+          profiles: res.importedProfiles,
+          g1: res.importedG1Overrides,
+        }),
         "success",
         4000,
       );
     } catch (err) {
-      appBridge.pushToast(
-        err instanceof Error ? err.message : String(err),
-        "error",
-        5000,
-      );
+      appBridge.pushToast(appBridge.formatError(err), "error", 5000);
     }
   }
 
@@ -54,10 +54,12 @@
     try {
       const outcome = await appBridge.controller.syncFromGitHubRaw();
       if (!outcome.isUpdated) {
-        appBridge.pushToast("相性データはすでに最新です", "info");
+        appBridge.pushToast(appBridge.tr("toast.source_up_to_date"), "info");
       } else {
         appBridge.pushToast(
-          `相性データを更新しました (${appBridge.snap.characters.length}キャラ)`,
+          appBridge.tr("toast.source_updated", {
+            count: appBridge.snap.characters.length,
+          }),
           "success",
         );
         if (outcome.diff.addedCharacters.length > 0) {
@@ -65,11 +67,7 @@
         }
       }
     } catch (err) {
-      appBridge.pushToast(
-        err instanceof Error ? err.message : String(err),
-        "error",
-        5000,
-      );
+      appBridge.pushToast(appBridge.formatError(err), "error", 5000);
     } finally {
       syncingSource = false;
     }
@@ -79,8 +77,8 @@
     const res = await appBridge.controller.requestPersistentStorage();
     appBridge.pushToast(
       res
-        ? "ブラウザの永続ストレージ保護が有効になりました"
-        : "永続ストレージ権限はブラウザ設定に委ねられました",
+        ? appBridge.tr("toast.persist_granted")
+        : appBridge.tr("toast.persist_delegated"),
       res ? "success" : "info",
     );
   }
@@ -89,7 +87,9 @@
 <div class="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs shadow-sm dark:border-slate-800 dark:bg-slate-900">
   <!-- Global Exclude Quick Switcher -->
   <label class="flex items-center gap-1.5">
-    <span class="font-semibold text-slate-600 dark:text-slate-400">除外:</span>
+    <span class="font-semibold text-slate-600 dark:text-slate-400">
+      {appBridge.tr("settings.exclude_label")}
+    </span>
     <select
       value={appBridge.snap.activeExcludeProfileId ?? ""}
       onchange={(e) =>
@@ -98,7 +98,11 @@
         )}
       class="rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
     >
-      <option value="">なし (全 {appBridge.snap.characters.length} 人)</option>
+      <option value="">
+        {appBridge.tr("settings.exclude_none", {
+          count: appBridge.snap.characters.length,
+        })}
+      </option>
       {#each appBridge.snap.profiles as prof (prof.id)}
         <option value={prof.id}>{prof.name} (-{prof.characters.length})</option>
       {/each}
@@ -124,21 +128,23 @@
       class="rounded border border-slate-300 px-2 py-1 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
       onclick={onFetchLatestSource}
     >
-      {syncingSource ? "確認中..." : "ソース更新確認"}
+      {syncingSource
+        ? appBridge.tr("settings.checking_source")
+        : appBridge.tr("settings.check_source")}
     </button>
     <button
       type="button"
       class="rounded border border-slate-300 px-2 py-1 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
       onclick={onExportBackup}
     >
-      JSON保存
+      {appBridge.tr("settings.export_json")}
     </button>
     <button
       type="button"
       class="rounded border border-slate-300 px-2 py-1 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
       onclick={() => backupFileInput?.click()}
     >
-      JSON/旧設定読込
+      {appBridge.tr("settings.import_json")}
     </button>
     {#if appBridge.snap.persistence.persisted === false}
       <button
@@ -146,13 +152,13 @@
         class="rounded border border-amber-500 px-2 py-1 text-amber-600 hover:bg-amber-50 dark:text-amber-400"
         onclick={onRequestPersist}
       >
-        永続化保護
+        {appBridge.tr("settings.persist_storage")}
       </button>
     {/if}
 
     <!-- Language -->
     <select
-      aria-label="Language"
+      aria-label={appBridge.tr("menu.language")}
       value={appBridge.snap.locale}
       onchange={(e) => onLocaleChange(e.currentTarget.value as LocaleCode)}
       class="rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
@@ -164,15 +170,15 @@
 
     <!-- Theme -->
     <select
-      aria-label="Theme"
+      aria-label={appBridge.tr("settings.theme_aria")}
       value={appBridge.snap.settings.theme}
       onchange={(e) =>
         appBridge.controller.setTheme(e.currentTarget.value as ThemeMode)}
       class="rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
     >
-      <option value="system">Auto</option>
-      <option value="light">Light</option>
-      <option value="dark">Dark</option>
+      <option value="system">{appBridge.tr("settings.theme_system")}</option>
+      <option value="light">{appBridge.tr("settings.theme_light")}</option>
+      <option value="dark">{appBridge.tr("settings.theme_dark")}</option>
     </select>
   </div>
 

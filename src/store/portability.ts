@@ -7,7 +7,7 @@
 import { CHARACTER_ID_LEDGER, DEFAULT_G1_RACES } from "../data";
 import { compareCodePoint } from "../engine/bitset";
 import type { G1RaceMap, SlotNodeId } from "../engine/types";
-import { isSupportedLocale } from "../i18n";
+import { CodedError, normalizeLocaleCode } from "../i18n";
 import {
   createId,
   CURRENT_SCHEMA_VERSION,
@@ -98,12 +98,20 @@ export function computeCrc32(bytes: Uint8Array, length = bytes.length): number {
 
 function strictBase64UrlToBytes(b64url: string): Uint8Array {
   if (!b64url || b64url.length % 4 === 1 || !/^[A-Za-z0-9_-]+$/.test(b64url)) {
-    throw new Error("共有コードに不正な文字または長さエラーが含まれています。");
+    throw new CodedError(
+      "err.share.invalid_chars",
+      undefined,
+      "共有コードに不正な文字または長さエラーが含まれています。",
+    );
   }
   const bytes = base64UrlToBytes(b64url);
   // Reject non-canonical trailing padding bits (tampered last char)
   if (bytesToBase64Url(bytes) !== b64url) {
-    throw new Error("共有コードのエンコード形式が不正です。");
+    throw new CodedError(
+      "err.share.invalid_encoding",
+      undefined,
+      "共有コードのエンコード形式が不正です。",
+    );
   }
   return bytes;
 }
@@ -162,8 +170,9 @@ export function convertLegacyDesktopSettings(
   if (typeof raw.use_race_bonus === "boolean") {
     next.settings.useRaceBonus = raw.use_race_bonus;
   }
-  if (isSupportedLocale(raw.last_locale)) {
-    next.settings.locale = raw.last_locale;
+  const legacyLocale = normalizeLocaleCode(raw.last_locale);
+  if (legacyLocale) {
+    next.settings.locale = legacyLocale;
   }
 
   let importedProfiles = 0;
@@ -242,13 +251,20 @@ export function importBackupJson(
   try {
     parsed = JSON.parse(jsonText);
   } catch (e) {
-    throw new Error(
-      `JSON の解析に失敗しました: ${e instanceof Error ? e.message : String(e)}`,
+    const detail = e instanceof Error ? e.message : String(e);
+    throw new CodedError(
+      "err.backup.json_parse",
+      { detail },
+      `JSON の解析に失敗しました: ${detail}`,
     );
   }
 
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("不正なバックアップファイル形式です。");
+    throw new CodedError(
+      "err.backup.invalid_format",
+      undefined,
+      "不正なバックアップファイル形式です。",
+    );
   }
 
   const obj = parsed as Record<string, unknown>;
@@ -322,7 +338,11 @@ export function importBackupJson(
     "last_locale" in obj;
 
   if (!hasLegacyKeys) {
-    throw new Error("UmaSearch のバックアップまたは settings.json 形式ではありません。");
+    throw new CodedError(
+      "err.backup.unknown_schema",
+      undefined,
+      "UmaSearch のバックアップまたは settings.json 形式ではありません。",
+    );
   }
 
   const base = mode === "replace" ? normalizeUserStore(null) : currentStore;
@@ -393,7 +413,11 @@ export function encodeProfileShareCode(
 
   const extraNames = Array.from(extraSet).sort(compareCodePoint);
   if (extraNames.length > MAX_EXTRA_NAMES) {
-    throw new Error(`台帳未登録キャラ数が上限 (${MAX_EXTRA_NAMES}) を超えています。`);
+    throw new CodedError(
+      "err.share.too_many_extra",
+      { max: MAX_EXTRA_NAMES },
+      `台帳未登録キャラ数が上限 (${MAX_EXTRA_NAMES}) を超えています。`,
+    );
   }
 
   const extraEncoded: Uint8Array[] = [];
@@ -403,7 +427,11 @@ export function encodeProfileShareCode(
     for (const ex of extraNames) {
       const enc = textEncoder.encode(ex);
       if (enc.length === 0 || enc.length > MAX_EXTRA_NAME_BYTES) {
-        throw new Error(`不正なキャラクター名です: ${ex}`);
+        throw new CodedError(
+          "err.share.invalid_extra_char",
+          { name: ex },
+          `不正なキャラクター名です: ${ex}`,
+        );
       }
       extraEncoded.push(enc);
       extraSectionBytes += 1 + enc.length;
@@ -449,18 +477,22 @@ function decodeV1Frame(
   let offset = 1; // byte 0 is version (already verified === 1)
 
   if (payloadEnd < 4) {
-    throw new Error("共有コードのデータ長が不足しています。");
+    throw new CodedError("err.share.truncated", undefined, "共有コードのデータ長が不足しています。");
   }
 
   const flags = frame[offset++];
   if ((flags & FLAG_RESERVED_MASK) !== 0) {
-    throw new Error("共有コードのフラグが不正です。");
+    throw new CodedError("err.share.invalid_flags", undefined, "共有コードのフラグが不正です。");
   }
 
   const bitByteLen = view.getUint16(offset, false);
   offset += 2;
   if (bitByteLen > MAX_BITSET_BYTES || offset + bitByteLen > payloadEnd) {
-    throw new Error("共有コードのビットデータ長が不正です。");
+    throw new CodedError(
+      "err.share.invalid_bitset_len",
+      undefined,
+      "共有コードのビットデータ長が不正です。",
+    );
   }
 
   const bitBytes = frame.subarray(offset, offset + bitByteLen);
@@ -469,37 +501,65 @@ function decodeV1Frame(
   const extraNames: string[] = [];
   if ((flags & FLAG_HAS_EXTRA_NAMES) !== 0) {
     if (offset >= payloadEnd) {
-      throw new Error("共有コードの拡張キャラ領域が破損しています。");
+      throw new CodedError(
+        "err.share.corrupt_extra",
+        undefined,
+        "共有コードの拡張キャラ領域が破損しています。",
+      );
     }
     const extraCount = frame[offset++];
     if (extraCount === 0) {
-      throw new Error("共有コードの拡張キャラ数が不正です。");
+      throw new CodedError(
+        "err.share.corrupt_extra",
+        undefined,
+        "共有コードの拡張キャラ数が不正です。",
+      );
     }
     for (let i = 0; i < extraCount; i++) {
       if (offset >= payloadEnd) {
-        throw new Error("共有コードの拡張キャラ領域が途中で終了しています。");
+        throw new CodedError(
+          "err.share.corrupt_extra",
+          undefined,
+          "共有コードの拡張キャラ領域が途中で終了しています。",
+        );
       }
       const len = frame[offset++];
       if (len === 0 || len > MAX_EXTRA_NAME_BYTES || offset + len > payloadEnd) {
-        throw new Error("共有コードの拡張キャラ名長が不正です。");
+        throw new CodedError(
+          "err.share.corrupt_extra",
+          undefined,
+          "共有コードの拡張キャラ名長が不正です。",
+        );
       }
       let exName: string;
       try {
         exName = strictUtf8Decoder.decode(frame.subarray(offset, offset + len));
       } catch {
-        throw new Error("共有コードの拡張キャラ名に不正な文字が含まれています。");
+        throw new CodedError(
+          "err.share.corrupt_extra",
+          undefined,
+          "共有コードの拡張キャラ名に不正な文字が含まれています。",
+        );
       }
       offset += len;
       const trimmedEx = exName.trim();
       if (!trimmedEx || EXTRA_CONTROL_CHAR_PATTERN.test(trimmedEx)) {
-        throw new Error("共有コードの拡張キャラ名が不正です。");
+        throw new CodedError(
+          "err.share.corrupt_extra",
+          undefined,
+          "共有コードの拡張キャラ名が不正です。",
+        );
       }
       extraNames.push(trimmedEx);
     }
   }
 
   if (offset !== payloadEnd) {
-    throw new Error("共有コードに余分なデータが含まれています。");
+    throw new CodedError(
+      "err.share.trailing_data",
+      undefined,
+      "共有コードに余分なデータが含まれています。",
+    );
   }
 
   const charSet = new Set<string>();
@@ -543,22 +603,36 @@ export function decodeProfileShareCode(
   const trimmed = code.trim();
   const match = SHARE_CODE_PATTERN.exec(trimmed);
   if (!match) {
-    throw new Error("共有コードの形式が正しくありません（UMA01...）。");
+    throw new CodedError(
+      "err.share.invalid_format",
+      undefined,
+      "共有コードの形式が正しくありません（UMA01...）。",
+    );
   }
 
   const prefixVersion = Number.parseInt(match[1], 10);
   if (prefixVersion < 1) {
-    throw new Error("共有コードのバージョン番号が不正です。");
+    throw new CodedError(
+      "err.share.invalid_version",
+      undefined,
+      "共有コードのバージョン番号が不正です。",
+    );
   }
   if (prefixVersion > CURRENT_SHARE_CODE_VERSION) {
-    throw new Error(
+    throw new CodedError(
+      "err.share.future_version",
+      { version: match[1] },
       `この共有コードは新しいバージョン (v${match[1]}) で作成されています。アプリを更新してください。`,
     );
   }
 
   const frame = strictBase64UrlToBytes(match[2]);
   if (frame.length < 8) {
-    throw new Error("共有コードが短すぎます（破損または不正な文字列です）。");
+    throw new CodedError(
+      "err.share.too_short",
+      undefined,
+      "共有コードが短すぎます（破損または不正な文字列です）。",
+    );
   }
 
   const payloadEnd = frame.length - 4;
@@ -566,19 +640,31 @@ export function decodeProfileShareCode(
   const expectedCrc = view.getUint32(payloadEnd, false);
   const actualCrc = computeCrc32(frame, payloadEnd);
   if (expectedCrc !== actualCrc) {
-    throw new Error("共有コードの検証（CRC-32）に失敗しました。コードが破損しているか不正な文字列です。");
+    throw new CodedError(
+      "err.share.crc_mismatch",
+      undefined,
+      "共有コードの検証（CRC-32）に失敗しました。コードが破損しているか不正な文字列です。",
+    );
   }
 
   const innerVersion = frame[0];
   if (innerVersion !== prefixVersion) {
-    throw new Error("共有コードのバージョン情報が一致しません（改ざんまたは破損）。");
+    throw new CodedError(
+      "err.share.version_mismatch",
+      undefined,
+      "共有コードのバージョン情報が一致しません（改ざんまたは破損）。",
+    );
   }
 
   switch (innerVersion) {
     case 1:
       return decodeV1Frame(frame, payloadEnd, ledger);
     default:
-      throw new Error(`未対応の共有コードバージョンです (v${innerVersion})。`);
+      throw new CodedError(
+        "err.share.unsupported_version",
+        { version: innerVersion },
+        `未対応の共有コードバージョンです (v${innerVersion})。`,
+      );
   }
 }
 

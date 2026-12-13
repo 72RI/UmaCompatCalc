@@ -30,7 +30,7 @@
 
   async function onNewProfile(): Promise<void> {
     const name = window.prompt(
-      `${appBridge.tr("profile.new_prompt")}（最大${MAX_PROFILE_NAME_LENGTH}文字）`,
+      `${appBridge.tr("profile.new_prompt")}${appBridge.tr("common.max_chars_hint", { max: MAX_PROFILE_NAME_LENGTH })}`,
     );
     if (!name || !name.trim()) return;
     try {
@@ -41,17 +41,14 @@
         "success",
       );
     } catch (err) {
-      appBridge.pushToast(
-        err instanceof Error ? err.message : String(err),
-        "error",
-      );
+      appBridge.pushToast(appBridge.formatError(err), "error");
     }
   }
 
   async function onRenameProfile(): Promise<void> {
     if (!activeProfile) return;
     const newName = window.prompt(
-      `${appBridge.tr("profile.rename_prompt")}（最大${MAX_PROFILE_NAME_LENGTH}文字）`,
+      `${appBridge.tr("profile.rename_prompt")}${appBridge.tr("common.max_chars_hint", { max: MAX_PROFILE_NAME_LENGTH })}`,
       activeProfile.name,
     );
     if (!newName || !newName.trim() || newName.trim() === activeProfile.name) return;
@@ -66,10 +63,7 @@
         "success",
       );
     } catch (err) {
-      appBridge.pushToast(
-        err instanceof Error ? err.message : String(err),
-        "error",
-      );
+      appBridge.pushToast(appBridge.formatError(err), "error");
     }
   }
 
@@ -77,7 +71,10 @@
     if (!activeProfile) return;
     const dup = await appBridge.controller.duplicateProfile(activeProfile.id);
     selectedProfileId = dup.id;
-    appBridge.pushToast(`「${dup.name}」に複製しました`, "success");
+    appBridge.pushToast(
+      appBridge.tr("profile.duplicated_toast", { name: dup.name }),
+      "success",
+    );
   }
 
   async function onDeleteProfile(): Promise<void> {
@@ -123,8 +120,11 @@
     const ok = await copyTextToClipboard(code);
     appBridge.pushToast(
       ok
-        ? `共有コードをコピーしました (${code.length}文字 / ${draftSelected.size}人)`
-        : "クリップボードへのコピーに失敗しました",
+        ? appBridge.tr("profile.share_copied", {
+            len: code.length,
+            count: draftSelected.size,
+          })
+        : appBridge.tr("toast.copy_failed"),
       ok ? "success" : "error",
       3000,
     );
@@ -140,18 +140,19 @@
         );
       shareInput = "";
       const note =
-        unknownIdCount > 0 ? `（※未収録キャラ ${unknownIdCount} 名はスキップ）` : "";
+        unknownIdCount > 0
+          ? appBridge.tr("profile.share_unknown_skipped", { count: unknownIdCount })
+          : "";
       appBridge.pushToast(
-        `「${updated.name}」へ共有コード (${updated.characters.length}人) を反映しました${note}`,
+        `${appBridge.tr("profile.share_applied", {
+          name: updated.name,
+          count: updated.characters.length,
+        })}${note}`,
         "success",
         4000,
       );
     } catch (err) {
-      appBridge.pushToast(
-        err instanceof Error ? err.message : String(err),
-        "error",
-        4500,
-      );
+      appBridge.pushToast(appBridge.formatError(err), "error", 4500);
     }
   }
 
@@ -160,31 +161,33 @@
     try {
       // Validate code before prompting for a name
       appBridge.controller.decodeProfileShareCode(shareInput.trim());
+      const defaultShared = appBridge.tr("profile.default_shared_name");
       const name = window.prompt(
-        `新規プロファイル名を入力してください（最大${MAX_PROFILE_NAME_LENGTH}文字）:`,
-        "共有プロファイル",
+        `${appBridge.tr("profile.import_new_prompt")}${appBridge.tr("common.max_chars_hint", { max: MAX_PROFILE_NAME_LENGTH })}`,
+        defaultShared,
       );
       if (name === null) return;
       const { profile: created, unknownIdCount } =
         await appBridge.controller.importProfileShareCode(
           shareInput.trim(),
-          name.trim() || "共有プロファイル",
+          name.trim() || defaultShared,
         );
       selectedProfileId = created.id;
       shareInput = "";
       const note =
-        unknownIdCount > 0 ? `（※未収録キャラ ${unknownIdCount} 名はスキップ）` : "";
+        unknownIdCount > 0
+          ? appBridge.tr("profile.share_unknown_skipped", { count: unknownIdCount })
+          : "";
       appBridge.pushToast(
-        `共有コードから「${created.name}」(${created.characters.length}人)を作成しました${note}`,
+        `${appBridge.tr("profile.share_created", {
+          name: created.name,
+          count: created.characters.length,
+        })}${note}`,
         "success",
         4000,
       );
     } catch (err) {
-      appBridge.pushToast(
-        err instanceof Error ? err.message : String(err),
-        "error",
-        4500,
-      );
+      appBridge.pushToast(appBridge.formatError(err), "error", 4500);
     }
   }
 </script>
@@ -220,7 +223,7 @@
       class="rounded border border-slate-300 px-2.5 py-1.5 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
       onclick={onDuplicateProfile}
     >
-      複製
+      {appBridge.tr("profile.duplicate")}
     </button>
     <button
       type="button"
@@ -259,12 +262,12 @@
       class="rounded border border-cyan-600 px-3 py-1.5 font-medium text-cyan-700 hover:bg-cyan-50 dark:text-cyan-400 dark:hover:bg-cyan-950"
       onclick={onCopyShareCode}
     >
-      共有コードをコピー (Bitset)
+      {appBridge.tr("profile.copy_share_code")}
     </button>
     <input
       type="text"
       bind:value={shareInput}
-      placeholder="UMA01... の共有コードを貼り付けて取り込み"
+      placeholder={appBridge.tr("profile.share_placeholder")}
       class="min-w-56 flex-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
     />
     <button
@@ -273,7 +276,7 @@
       class="rounded border border-slate-300 px-3 py-1.5 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
       onclick={onApplyShareCodeToCurrent}
     >
-      現在へ反映
+      {appBridge.tr("profile.apply_share_current")}
     </button>
     <button
       type="button"
@@ -281,7 +284,7 @@
       class="rounded border border-slate-300 px-3 py-1.5 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
       onclick={onImportShareCodeAsNew}
     >
-      新規作成で取込
+      {appBridge.tr("profile.import_share_new")}
     </button>
   </section>
 
