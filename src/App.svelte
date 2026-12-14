@@ -1,5 +1,11 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import {
+    APP_LICENSE_SPDX,
+    APP_REPO_URL,
+    DATA_SOURCE_REPO_NAME,
+    DATA_SOURCE_REPO_URL,
+  } from "./config/links";
   import type { HelpPageId } from "./i18n";
   import { appBridge } from "./lib/appState.svelte";
   import {
@@ -134,6 +140,29 @@
       {/if}
     </main>
   {/if}
+
+  <footer class="mt-auto flex flex-wrap items-center justify-end gap-x-4 gap-y-1 border-t border-slate-200/80 pt-2.5 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+    <span>{appBridge.tr("footer.license", { license: APP_LICENSE_SPDX })}</span>
+    <a
+      href={APP_REPO_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      class="underline decoration-slate-400/60 underline-offset-2 hover:text-cyan-700 dark:hover:text-cyan-400"
+    >
+      {appBridge.tr("footer.source_code")}
+    </a>
+    <span>
+      {appBridge.tr("footer.data_source")}
+      <a
+        href={DATA_SOURCE_REPO_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="underline decoration-slate-400/60 underline-offset-2 hover:text-cyan-700 dark:hover:text-cyan-400"
+      >
+        {DATA_SOURCE_REPO_NAME}
+      </a>
+    </span>
+  </footer>
 </div>
 
 <ToastHost />

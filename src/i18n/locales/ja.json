@@ -180,6 +180,10 @@
     "help.tab_profiles": "プロファイル管理",
     "help.tab_g1": "G1レース編集",
 
+    "footer.license": "ライセンス: {license}",
+    "footer.source_code": "ソースコード (GitHub)",
+    "footer.data_source": "相性データ出典:",
+
     "err.profile.empty_name": "プロファイル名が空です。",
     "err.profile.control_chars": "プロファイル名に制御文字は使用できません。",
     "err.profile.too_long": "プロファイル名は {max} 文字以内で入力してください。",

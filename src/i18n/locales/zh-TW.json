@@ -180,6 +180,10 @@
     "help.tab_profiles": "設定檔管理",
     "help.tab_g1": "G1賽事編輯",
 
+    "footer.license": "授權條款: {license}",
+    "footer.source_code": "原始碼 (GitHub)",
+    "footer.data_source": "相性資料來源:",
+
     "err.profile.empty_name": "設定檔名稱不可為空。",
     "err.profile.control_chars": "設定檔名稱不可包含控制字元。",
     "err.profile.too_long": "設定檔名稱請在 {max} 字以內。",

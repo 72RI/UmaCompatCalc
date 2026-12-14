@@ -180,6 +180,10 @@
     "help.tab_profiles": "Profile Manager",
     "help.tab_g1": "G1 Race Editor",
 
+    "footer.license": "License: {license}",
+    "footer.source_code": "Source Code (GitHub)",
+    "footer.data_source": "Affinity Data:",
+
     "err.profile.empty_name": "Profile name cannot be empty.",
     "err.profile.control_chars": "Control characters are not allowed in profile names.",
     "err.profile.too_long": "Profile name must be {max} characters or fewer.",

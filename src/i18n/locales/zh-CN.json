@@ -180,6 +180,10 @@
     "help.tab_profiles": "配置管理",
     "help.tab_g1": "G1赛事编辑",
 
+    "footer.license": "许可证: {license}",
+    "footer.source_code": "源代码 (GitHub)",
+    "footer.data_source": "相性数据来源:",
+
     "err.profile.empty_name": "配置名称不能为空。",
     "err.profile.control_chars": "配置名称不能包含控制字符。",
     "err.profile.too_long": "配置名称请在 {max} 个字符以内。",

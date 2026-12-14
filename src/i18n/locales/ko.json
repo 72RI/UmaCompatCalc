@@ -180,6 +180,10 @@
     "help.tab_profiles": "프로필 관리",
     "help.tab_g1": "G1 보너스 편집",
 
+    "footer.license": "라이선스: {license}",
+    "footer.source_code": "소스 코드 (GitHub)",
+    "footer.data_source": "상성 데이터 출처:",
+
     "err.profile.empty_name": "프로필 이름이 비어 있습니다.",
     "err.profile.control_chars": "프로필 이름에 제어 문자는 사용할 수 없습니다.",
     "err.profile.too_long": "프로필 이름은 {max}자 이내로 입력해 주세요.",
