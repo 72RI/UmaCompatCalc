@@ -7,7 +7,7 @@
   let backupFileInput: HTMLInputElement | undefined = $state();
 
   async function onLocaleChange(nextLocale: LocaleCode): Promise<void> {
-    await appBridge.controller.setLocale(nextLocale);
+    await appBridge.setLocale(nextLocale);
     appBridge.pushToast(
       appBridge.tr("toast.language_changed", {
         language: SUPPORTED_LOCALES[nextLocale] ?? nextLocale,

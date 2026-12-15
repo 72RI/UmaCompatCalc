@@ -4,12 +4,43 @@
  */
 
 import { registerSW } from "virtual:pwa-register";
-import type { HelpPageDoc, HelpPageId } from "../i18n";
+import {
+  buildLocalePathname,
+  detectBrowserLocale,
+  getLocaleFromPathname,
+  isSupportedLocale,
+  LOCALE_HTML_LANG,
+  type HelpPageDoc,
+  type HelpPageId,
+  type LocaleCode,
+} from "../i18n";
 import {
   AppController,
   type AppSnapshot,
   type ThemeMode,
 } from "../store";
+
+function getAppBasePath(): string {
+  const raw = import.meta.env?.BASE_URL ?? "/";
+  if (!raw || raw === "." || raw === "./") return "/";
+  const withLead = raw.startsWith("/") ? raw : `/${raw}`;
+  return withLead.endsWith("/") ? withLead : `${withLead}/`;
+}
+
+function detectInitialUrlLocale(): LocaleCode | null {
+  if (typeof window !== "undefined") {
+    const fromPath = getLocaleFromPathname(
+      window.location.pathname,
+      getAppBasePath(),
+    );
+    if (fromPath) return fromPath;
+  }
+  if (typeof document !== "undefined") {
+    const attr = document.documentElement.dataset.pageLocale;
+    if (isSupportedLocale(attr)) return attr;
+  }
+  return null;
+}
 
 export interface ToastAction {
   label: string;
@@ -24,7 +55,11 @@ export interface ToastItem {
 }
 
 class ReactiveAppBridge {
-  readonly controller = new AppController();
+  private readonly initialUrlLocale = detectInitialUrlLocale();
+  readonly controller = new AppController({
+    baseDataUrl: `${getAppBasePath()}data`,
+    initialLocale: this.initialUrlLocale ?? detectBrowserLocale(),
+  });
   snap = $state<AppSnapshot>(this.controller.getSnapshot());
   toasts = $state<ToastItem[]>([]);
   pwaNeedRefresh = $state(false);
@@ -39,8 +74,16 @@ class ReactiveAppBridge {
     this.unsubscribeController = this.controller.subscribe((next) => {
       this.snap = next;
       this.applyThemeToDocument(next.settings.theme);
-      if (typeof document !== "undefined") {
-        document.documentElement.lang = next.locale;
+      this.syncDocumentMetadata(next.locale);
+      // If already on a localized subpath (e.g. /ja/) and locale changed (e.g. via backup import), keep URL in sync
+      if (next.initialized && typeof window !== "undefined") {
+        const pathLocale = getLocaleFromPathname(
+          window.location.pathname,
+          getAppBasePath(),
+        );
+        if (pathLocale !== null && pathLocale !== next.locale) {
+          this.syncUrlToLocale(next.locale);
+        }
       }
     });
   }
@@ -90,11 +133,9 @@ class ReactiveAppBridge {
     this.setupPwaRegistration();
 
     const { syncOutcome, newCharactersSinceLastVisit } =
-      await this.controller.bootstrap();
+      await this.controller.bootstrap({ urlLocale: this.initialUrlLocale });
     this.applyThemeToDocument(this.snap.settings.theme);
-    if (typeof document !== "undefined") {
-      document.documentElement.lang = this.snap.locale;
-    }
+    this.syncDocumentMetadata(this.snap.locale);
 
     if (syncOutcome.diff.updatedCharacters.length > 0) {
       const names = syncOutcome.diff.updatedCharacters
@@ -162,6 +203,31 @@ class ReactiveAppBridge {
 
   dismissToast(id: number): void {
     this.toasts = this.toasts.filter((t) => t.id !== id);
+  }
+
+  async setLocale(locale: LocaleCode): Promise<void> {
+    await this.controller.setLocale(locale);
+    this.syncUrlToLocale(this.snap.locale);
+  }
+
+  private syncDocumentMetadata(locale: LocaleCode): void {
+    if (typeof document === "undefined") return;
+    document.documentElement.lang = LOCALE_HTML_LANG[locale] ?? locale;
+    document.title = this.controller.i18n.tr("seo.title");
+  }
+
+  private syncUrlToLocale(locale: LocaleCode): void {
+    if (typeof window === "undefined" || !window.history?.replaceState) return;
+    try {
+      const targetPath = buildLocalePathname(locale, getAppBasePath());
+      const nextUrl = `${targetPath}${window.location.search}${window.location.hash}`;
+      const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (nextUrl !== currentUrl) {
+        window.history.replaceState(window.history.state, "", nextUrl);
+      }
+    } catch {
+      // Ignore in restricted history contexts
+    }
   }
 
   async applyPwaUpdate(): Promise<void> {

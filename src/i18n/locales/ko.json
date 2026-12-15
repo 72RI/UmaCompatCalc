@@ -184,6 +184,10 @@
     "footer.source_code": "소스 코드 (GitHub)",
     "footer.data_source": "상성 데이터 출처:",
 
+    "seo.title": "UmaSearch — 우마무스메 계승 상성·공통 G1 보너스 고속 탐색기",
+    "seo.description": "육성할 우마무스메를 선택하면 상성 점수가 가장 높은 부모·조부모 조합을 즉시 계산합니다. 공통 G1 레이스 보너스(+3점/승), 제외 프로필, 공유 코드, 오프라인 PWA 지원.",
+    "seo.noscript_body": "UmaSearch는 우마무스메 계승 상성과 공통 G1 보너스를 브라우저에서 빠르게 계산하는 오프라인 지원 PWA 도구입니다. 사용하려면 JavaScript를 활성화해 주세요.",
+
     "err.profile.empty_name": "프로필 이름이 비어 있습니다.",
     "err.profile.control_chars": "프로필 이름에 제어 문자는 사용할 수 없습니다.",
     "err.profile.too_long": "프로필 이름은 {max}자 이내로 입력해 주세요.",

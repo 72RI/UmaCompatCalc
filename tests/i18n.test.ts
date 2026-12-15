@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_RACE_SCHEDULE, GRADE_TAB_ORDER, KANA_ROWS } from "../src/data";
 import {
+  buildLocalePathname,
   CodedError,
   detectBrowserLocale,
+  getLocaleFromPathname,
   HELP_BUNDLES,
   I18nService,
   LOCALE_BUNDLES,
+  LOCALE_HTML_LANG,
   normalizeLocaleCode,
   SUPPORTED_LOCALE_CODES,
   type HelpPageId,
@@ -145,5 +148,37 @@ describe("5-Language i18n, Help Docs, Browser Detection, and CodedError", () => 
       expect(msg2).toContain("40");
       expect(msg2).not.toContain("err.");
     }
+  });
+
+  it("parses and builds canonical localized URL paths for root and subpath deployments", () => {
+    expect(getLocaleFromPathname("/")).toBeNull();
+    expect(getLocaleFromPathname("/ja/")).toBe("ja");
+    expect(getLocaleFromPathname("/en/")).toBe("en");
+    expect(getLocaleFromPathname("/zh-tw/")).toBe("zh-TW");
+    expect(getLocaleFromPathname("/zh-cn/")).toBe("zh-CN");
+    expect(getLocaleFromPathname("/ko/")).toBe("ko");
+    expect(getLocaleFromPathname("/ZH-TW")).toBe("zh-TW");
+    expect(getLocaleFromPathname("/assets/main.js")).toBeNull();
+
+    // GitHub Pages subpath deployment (/umasearch/)
+    expect(getLocaleFromPathname("/umasearch/", "/umasearch/")).toBeNull();
+    expect(getLocaleFromPathname("/umasearch/ko/", "/umasearch/")).toBe("ko");
+    expect(getLocaleFromPathname("/umasearch/zh-tw/", "/umasearch/")).toBe("zh-TW");
+
+    expect(buildLocalePathname("ja", "/")).toBe("/ja/");
+    expect(buildLocalePathname("en", "/")).toBe("/en/");
+    expect(buildLocalePathname("zh-TW", "/")).toBe("/zh-tw/");
+    expect(buildLocalePathname("zh-CN", "/")).toBe("/zh-cn/");
+    expect(buildLocalePathname("ko", "/")).toBe("/ko/");
+    expect(buildLocalePathname("zh-TW", "/umasearch/")).toBe("/umasearch/zh-tw/");
+    expect(buildLocalePathname("ko", "./")).toBe("/ko/");
+
+    expect(LOCALE_HTML_LANG).toEqual({
+      ja: "ja",
+      en: "en",
+      "zh-TW": "zh-Hant",
+      "zh-CN": "zh-Hans",
+      ko: "ko",
+    });
   });
 });

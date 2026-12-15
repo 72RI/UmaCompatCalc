@@ -184,6 +184,10 @@
     "footer.source_code": "Source Code (GitHub)",
     "footer.data_source": "Affinity Data:",
 
+    "seo.title": "UmaSearch — Umamusume Legacy Affinity & G1 Race Bonus Calculator",
+    "seo.description": "Instantly find the highest-affinity Parent and Grandparent combinations for Umamusume: Pretty Derby. Supports shared G1 race bonuses (+3/win), custom exclusion profiles, compact share codes, and offline PWA.",
+    "seo.noscript_body": "UmaSearch is a fast, offline-ready PWA calculator for Umamusume legacy affinity and shared G1 race bonuses. Please enable JavaScript to run the app.",
+
     "err.profile.empty_name": "Profile name cannot be empty.",
     "err.profile.control_chars": "Control characters are not allowed in profile names.",
     "err.profile.too_long": "Profile name must be {max} characters or fewer.",

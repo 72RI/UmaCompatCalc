@@ -67,11 +67,17 @@ export interface BootstrapOutcome {
   newCharactersSinceLastVisit: string[];
 }
 
+export interface BootstrapOptions {
+  /** Explicit locale requested by the URL path (e.g. /ko/ -> "ko"). Overrides saved locale for this visit. */
+  urlLocale?: LocaleCode | null;
+}
+
 export interface AppControllerOptions {
   storage?: StorageAdapter;
   engine?: EngineClient;
   fetchFn?: FetchLike;
   baseDataUrl?: string;
+  initialLocale?: LocaleCode;
 }
 
 export class AppController {
@@ -95,7 +101,7 @@ export class AppController {
   constructor(options: AppControllerOptions = {}) {
     this.storage = options.storage ?? new StorageAdapter();
     this.engine = options.engine ?? new EngineClient(true);
-    this.i18n = new I18nService();
+    this.i18n = new I18nService(options.initialLocale);
     this.syncService = new SourceSyncService(
       this.storage,
       options.fetchFn,
@@ -151,10 +157,10 @@ export class AppController {
     this.emit();
   }
 
-  async bootstrap(): Promise<BootstrapOutcome> {
+  async bootstrap(options: BootstrapOptions = {}): Promise<BootstrapOutcome> {
     this.persistence = await this.storage.init();
     this.store = await this.storage.loadUserStore();
-    this.i18n.setLocale(this.store.settings.locale);
+    this.i18n.setLocale(options.urlLocale ?? this.store.settings.locale);
 
     const syncOutcome = await this.syncService.loadInitialSource();
     this.currentSourceContent = syncOutcome.record.content;

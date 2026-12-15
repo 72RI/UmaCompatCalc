@@ -47,6 +47,68 @@ export const SUPPORTED_LOCALE_CODES: readonly LocaleCode[] = [
   "ko",
 ];
 
+/** Canonical lowercase URL path segment for each locale (/ja/, /en/, /zh-tw/, /zh-cn/, /ko/). */
+export const LOCALE_URL_SLUGS: Readonly<Record<LocaleCode, string>> = {
+  ja: "ja",
+  en: "en",
+  "zh-TW": "zh-tw",
+  "zh-CN": "zh-cn",
+  ko: "ko",
+};
+
+/** BCP-47 language tag for <html lang="..."> matching the static multilingual HTML pages. */
+export const LOCALE_HTML_LANG: Readonly<Record<LocaleCode, string>> = {
+  ja: "ja",
+  en: "en",
+  "zh-TW": "zh-Hant",
+  "zh-CN": "zh-Hans",
+  ko: "ko",
+};
+
+const SLUG_TO_LOCALE: Readonly<Record<string, LocaleCode>> = {
+  ja: "ja",
+  en: "en",
+  "zh-tw": "zh-TW",
+  "zh-cn": "zh-CN",
+  ko: "ko",
+};
+
+function normalizeBasePath(basePath: string): string {
+  if (!basePath || basePath === "." || basePath === "./") return "/";
+  const withLead = basePath.startsWith("/") ? basePath : `/${basePath}`;
+  return withLead.endsWith("/") ? withLead : `${withLead}/`;
+}
+
+/**
+ * Extract an explicit locale from a URL pathname (e.g. "/ko/" or "/umasearch/zh-tw/").
+ * Returns null for the root path ("/") or any non-locale segment.
+ */
+export function getLocaleFromPathname(
+  pathname: string,
+  basePath = "/",
+): LocaleCode | null {
+  const normBase = normalizeBasePath(basePath);
+  let rest = pathname;
+  if (normBase !== "/" && rest.startsWith(normBase)) {
+    rest = rest.slice(normBase.length);
+  } else if (rest.startsWith("/")) {
+    rest = rest.slice(1);
+  }
+  const firstSegment = rest.split("/")[0]?.toLowerCase() ?? "";
+  return SLUG_TO_LOCALE[firstSegment] ?? null;
+}
+
+/**
+ * Build the canonical path for a given locale under basePath (e.g. "/ja/", "/zh-tw/").
+ */
+export function buildLocalePathname(
+  locale: LocaleCode,
+  basePath = "/",
+): string {
+  const normBase = normalizeBasePath(basePath);
+  return `${normBase}${LOCALE_URL_SLUGS[locale]}/`;
+}
+
 export const LOCALE_BUNDLES: Readonly<Record<LocaleCode, LocaleDataBundle>> = {
   ja: localeJa as LocaleDataBundle,
   en: localeEn as LocaleDataBundle,

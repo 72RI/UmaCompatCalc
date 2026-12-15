@@ -184,6 +184,10 @@
     "footer.source_code": "ソースコード (GitHub)",
     "footer.data_source": "相性データ出典:",
 
+    "seo.title": "UmaSearch — ウマ娘 継承相性・共通G1ボーナス高速探索ツール",
+    "seo.description": "育成したいウマ娘を選ぶだけで、相性値が最大になる親・祖父母の組み合わせを即座に探索。共通G1レースボーナス(+3点/勝)、除外プロファイル、共有コード、オフラインPWA対応。",
+    "seo.noscript_body": "UmaSearchはウマ娘の継承相性・共通G1レースボーナスをブラウザ上で高速探索できるオフライン対応PWAツールです。利用するにはJavaScriptを有効にしてください。",
+
     "err.profile.empty_name": "プロファイル名が空です。",
     "err.profile.control_chars": "プロファイル名に制御文字は使用できません。",
     "err.profile.too_long": "プロファイル名は {max} 文字以内で入力してください。",

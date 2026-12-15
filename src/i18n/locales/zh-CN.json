@@ -184,6 +184,10 @@
     "footer.source_code": "源代码 (GitHub)",
     "footer.data_source": "相性数据来源:",
 
+    "seo.title": "UmaSearch — 赛马娘继承相性与共同G1赛事加成高速搜索工具",
+    "seo.description": "选择想培育的角色即可实时计算最高相性值的亲代与祖代组合。支持共同G1赛事加成(+3点/胜)、自定义排除配置、短码分享与离线 PWA。",
+    "seo.noscript_body": "UmaSearch 是支持离线使用的赛马娘继承相性与共同 G1 加成高速计算 PWA 工具。请启用 JavaScript 以使用完整功能。",
+
     "err.profile.empty_name": "配置名称不能为空。",
     "err.profile.control_chars": "配置名称不能包含控制字符。",
     "err.profile.too_long": "配置名称请在 {max} 个字符以内。",

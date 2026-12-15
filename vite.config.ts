@@ -2,15 +2,30 @@ import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import tailwindcss from "@tailwindcss/vite";
 import { VitePWA } from "vite-plugin-pwa";
+import { multilangSeoPlugin } from "./scripts/vite-plugin-multilang-seo.ts";
+
+function normalizeBasePath(raw?: string): string {
+  if (!raw || raw === "." || raw === "./") return "/";
+  const withLead = raw.startsWith("/") ? raw : `/${raw}`;
+  return withLead.endsWith("/") ? withLead : `${withLead}/`;
+}
+
+const basePath = normalizeBasePath(process.env.VITE_BASE_PATH ?? "/");
 
 export default defineConfig({
-  base: process.env.VITE_BASE_PATH ?? "./",
+  base: basePath,
   plugins: [
     tailwindcss(),
     svelte(),
+    multilangSeoPlugin(),
     VitePWA({
       registerType: "prompt",
-      includeAssets: ["icons/icon.svg", "icons/icon-maskable.svg", "data/source.kt", "data/version.json"],
+      includeAssets: [
+        "icons/icon.svg",
+        "icons/icon-maskable.svg",
+        "data/source.kt",
+        "data/version.json",
+      ],
       manifest: {
         name: "UmaSearch - ウマ娘 継承相性探索",
         short_name: "UmaSearch",
@@ -18,18 +33,18 @@ export default defineConfig({
         theme_color: "#00838f",
         background_color: "#0f172a",
         display: "standalone",
-        scope: "./",
-        start_url: "./",
+        scope: basePath,
+        start_url: basePath,
         lang: "ja",
         icons: [
           {
-            src: "icons/icon.svg",
+            src: `${basePath}icons/icon.svg`,
             sizes: "any",
             type: "image/svg+xml",
             purpose: "any",
           },
           {
-            src: "icons/icon-maskable.svg",
+            src: `${basePath}icons/icon-maskable.svg`,
             sizes: "any",
             type: "image/svg+xml",
             purpose: "maskable",
@@ -37,7 +52,15 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ["**/*.{js,css,html,svg,json,kt,woff2}"],
+        // Note: icons/* and data/* are already listed in includeAssets above, so keep globPatterns
+        // scoped to built bundle assets + HTML/fonts to avoid duplicate precache entries.
+        globPatterns: ["**/*.{js,css,html,woff2}"],
+        navigateFallback: `${basePath}index.html`,
+        navigateFallbackDenylist: [
+          new RegExp(`^${basePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}data/`),
+          /\/sitemap\.xml$/,
+          /\/robots\.txt$/,
+        ],
         runtimeCaching: [
           {
             urlPattern: /\/data\/(version\.json|source\.kt)$/,

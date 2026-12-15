@@ -526,4 +526,58 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
 
     ctrl.dispose();
   });
+
+  it("applies URL locale on bootstrap without overwriting saved locale and resolves absolute baseDataUrl", async () => {
+    const dbName = `test-url-locale-${Date.now()}-${Math.random()}`;
+    const fetchedUrls: string[] = [];
+    const trackingFetch: FetchLike = async (input: string) => {
+      fetchedUrls.push(input);
+      if (input === "/data/version.json") {
+        return new Response(
+          JSON.stringify({ sha: "sha-v1", updatedAt: "2026-12-16T00:00:00Z" }),
+          { status: 200 },
+        );
+      }
+      if (input === "/data/source.kt") {
+        return new Response(sourceKt, { status: 200 });
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    // First visit: save "ja" in IndexedDB
+    const ctrl1 = new AppController({
+      storage: new StorageAdapter(dbName),
+      engine: new EngineClient(false),
+      fetchFn: trackingFetch,
+      baseDataUrl: "/data/",
+    });
+    await ctrl1.bootstrap();
+    await ctrl1.setLocale("ja");
+    expect(fetchedUrls).toContain("/data/version.json");
+    expect(fetchedUrls).toContain("/data/source.kt");
+    ctrl1.dispose();
+
+    // Second visit: open /ko/ -> displays Korean immediately without clobbering saved "ja"
+    const ctrl2 = new AppController({
+      storage: new StorageAdapter(dbName),
+      engine: new EngineClient(false),
+      fetchFn: trackingFetch,
+      baseDataUrl: "/data",
+      initialLocale: "ko",
+    });
+    await ctrl2.bootstrap({ urlLocale: "ko" });
+    expect(ctrl2.getSnapshot().locale).toBe("ko");
+    ctrl2.dispose();
+
+    // Third visit: return to root / -> saved "ja" preference is still intact
+    const ctrl3 = new AppController({
+      storage: new StorageAdapter(dbName),
+      engine: new EngineClient(false),
+      fetchFn: trackingFetch,
+      baseDataUrl: "/data",
+    });
+    await ctrl3.bootstrap({ urlLocale: null });
+    expect(ctrl3.getSnapshot().locale).toBe("ja");
+    ctrl3.dispose();
+  });
 });

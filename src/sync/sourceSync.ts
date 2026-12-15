@@ -57,15 +57,19 @@ export async function computeContentHash(text: string): Promise<string> {
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 export class SourceSyncService {
+  private readonly baseDataUrl: string;
+
   constructor(
     private readonly storage: StorageAdapter,
     private readonly fetchFn: FetchLike = (input, init) => fetch(input, init),
-    private readonly baseDataUrl = "./data",
-  ) {}
+    baseDataUrl = "./data",
+  ) {
+    this.baseDataUrl = baseDataUrl.replace(/\/+$/, "") || "./data";
+  }
 
   /**
    * Startup sync (Tier 1):
-   * Uses bundled GitHub Pages ./data/version.json & ./data/source.kt (SW-cached),
+   * Uses bundled static data/version.json & data/source.kt (SW-cached),
    * gracefully falling back to IndexedDB cache when offline.
    */
   async loadInitialSource(): Promise<SyncOutcome> {
