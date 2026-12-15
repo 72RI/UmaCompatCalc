@@ -1,0 +1,291 @@
+/**
+ * Thin Svelte 5 Runes bridge over the framework-agnostic AppController.
+ * Replace src/ui/* freely without touching src/engine, src/store, src/i18n, or src/sync.
+ */
+
+import { registerSW } from "virtual:pwa-register";
+import {
+  buildLocalePathname,
+  detectBrowserLocale,
+  getLocaleFromPathname,
+  isSupportedLocale,
+  LOCALE_HTML_LANG,
+  type HelpPageDoc,
+  type HelpPageId,
+  type LocaleCode,
+} from "../i18n";
+import {
+  AppController,
+  type AppSnapshot,
+  type ThemeMode,
+} from "../store";
+
+function getAppBasePath(): string {
+  const raw = import.meta.env?.BASE_URL ?? "/";
+  if (!raw || raw === "." || raw === "./") return "/";
+  const withLead = raw.startsWith("/") ? raw : `/${raw}`;
+  return withLead.endsWith("/") ? withLead : `${withLead}/`;
+}
+
+function detectInitialUrlLocale(): LocaleCode | null {
+  if (typeof window !== "undefined") {
+    const fromPath = getLocaleFromPathname(
+      window.location.pathname,
+      getAppBasePath(),
+    );
+    if (fromPath) return fromPath;
+  }
+  if (typeof document !== "undefined") {
+    const attr = document.documentElement.dataset.pageLocale;
+    if (isSupportedLocale(attr)) return attr;
+  }
+  return null;
+}
+
+export interface ToastAction {
+  label: string;
+  onClick: () => void | Promise<void>;
+}
+
+export interface ToastItem {
+  id: number;
+  message: string;
+  tone: "info" | "success" | "warning" | "error";
+  actions?: ToastAction[];
+}
+
+class ReactiveAppBridge {
+  private readonly initialUrlLocale = detectInitialUrlLocale();
+  readonly controller = new AppController({
+    baseDataUrl: `${getAppBasePath()}data`,
+    initialLocale: this.initialUrlLocale ?? detectBrowserLocale(),
+  });
+  snap = $state<AppSnapshot>(this.controller.getSnapshot());
+  toasts = $state<ToastItem[]>([]);
+  pwaNeedRefresh = $state(false);
+  pwaOfflineReady = $state(false);
+
+  private nextToastId = 1;
+  private updateSWFn: ((reloadPage?: boolean) => Promise<void>) | null = null;
+  private unsubscribeController: (() => void) | null = null;
+  private mediaQuery: MediaQueryList | null = null;
+
+  constructor() {
+    this.unsubscribeController = this.controller.subscribe((next) => {
+      this.snap = next;
+      this.applyThemeToDocument(next.settings.theme);
+      this.syncDocumentMetadata(next.locale);
+      // If already on a localized subpath (e.g. /ja/) and locale changed (e.g. via backup import), keep URL in sync
+      if (next.initialized && typeof window !== "undefined") {
+        const pathLocale = getLocaleFromPathname(
+          window.location.pathname,
+          getAppBasePath(),
+        );
+        if (pathLocale !== null && pathLocale !== next.locale) {
+          this.syncUrlToLocale(next.locale);
+        }
+      }
+    });
+  }
+
+  tr(key: string, params?: Record<string, string | number>): string {
+    void this.snap.locale;
+    return this.controller.i18n.tr(key, params);
+  }
+
+  trChara(name: string): string {
+    void this.snap.locale;
+    return this.controller.i18n.trChara(name);
+  }
+
+  trRace(name: string): string {
+    void this.snap.locale;
+    return this.controller.i18n.trRace(name);
+  }
+
+  trGrade(name: string): string {
+    void this.snap.locale;
+    return this.controller.i18n.trGrade(name);
+  }
+
+  trPeriod(name: string): string {
+    void this.snap.locale;
+    return this.controller.i18n.trPeriod(name);
+  }
+
+  trKanaRow(name: string): string {
+    void this.snap.locale;
+    return this.controller.i18n.trKanaRow(name);
+  }
+
+  formatError(err: unknown): string {
+    void this.snap.locale;
+    return this.controller.i18n.formatError(err);
+  }
+
+  getHelpPage(pageId: HelpPageId): HelpPageDoc {
+    void this.snap.locale;
+    return this.controller.i18n.getHelpPage(pageId);
+  }
+
+  async init(): Promise<void> {
+    this.setupThemeMediaListener();
+    this.setupPwaRegistration();
+
+    const { syncOutcome, newCharactersSinceLastVisit } =
+      await this.controller.bootstrap({ urlLocale: this.initialUrlLocale });
+    this.applyThemeToDocument(this.snap.settings.theme);
+    this.syncDocumentMetadata(this.snap.locale);
+
+    if (syncOutcome.diff.updatedCharacters.length > 0) {
+      const names = syncOutcome.diff.updatedCharacters
+        .map((c) => this.controller.i18n.trChara(c))
+        .join(", ");
+      this.pushToast(
+        this.controller.i18n.tr("toast.compat_updated", { names }),
+        "info",
+        4500,
+      );
+    }
+
+    if (newCharactersSinceLastVisit.length > 0) {
+      this.notifyNewCharacters(newCharactersSinceLastVisit);
+    }
+  }
+
+  notifyNewCharacters(added: string[]): void {
+    const names = added.map((c) => this.controller.i18n.trChara(c)).join(", ");
+    const targetId =
+      this.snap.activeExcludeProfileId ?? this.snap.profiles[0]?.id ?? null;
+
+    this.pushToast(
+      this.controller.i18n.tr("toast.new_chara_added", { names }),
+      "info",
+      0,
+      targetId
+        ? [
+            {
+              label: this.controller.i18n.tr("toast.add_to_exclude"),
+              onClick: async () => {
+                const res = await this.controller.appendCharactersToProfile(
+                  targetId,
+                  added,
+                  true,
+                );
+                this.pushToast(
+                  this.controller.i18n.tr("toast.added_to_exclude_done", {
+                    profile: res.profile.name,
+                    count: res.addedCount,
+                  }),
+                  "success",
+                  3500,
+                );
+              },
+            },
+          ]
+        : undefined,
+    );
+  }
+
+  pushToast(
+    message: string,
+    tone: ToastItem["tone"] = "info",
+    durationMs = 3000,
+    actions?: ToastAction[],
+  ): number {
+    const id = this.nextToastId++;
+    this.toasts = [...this.toasts, { id, message, tone, actions }];
+    if (durationMs > 0) {
+      setTimeout(() => this.dismissToast(id), durationMs);
+    }
+    return id;
+  }
+
+  dismissToast(id: number): void {
+    this.toasts = this.toasts.filter((t) => t.id !== id);
+  }
+
+  async setLocale(locale: LocaleCode): Promise<void> {
+    await this.controller.setLocale(locale);
+    this.syncUrlToLocale(this.snap.locale);
+  }
+
+  private syncDocumentMetadata(locale: LocaleCode): void {
+    if (typeof document === "undefined") return;
+    document.documentElement.lang = LOCALE_HTML_LANG[locale] ?? locale;
+    document.title = this.controller.i18n.tr("seo.title");
+  }
+
+  private syncUrlToLocale(locale: LocaleCode): void {
+    if (typeof window === "undefined" || !window.history?.replaceState) return;
+    try {
+      const targetPath = buildLocalePathname(locale, getAppBasePath());
+      const nextUrl = `${targetPath}${window.location.search}${window.location.hash}`;
+      const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (nextUrl !== currentUrl) {
+        window.history.replaceState(window.history.state, "", nextUrl);
+      }
+    } catch {
+      // Ignore in restricted history contexts
+    }
+  }
+
+  async applyPwaUpdate(): Promise<void> {
+    if (this.updateSWFn) {
+      await this.updateSWFn(true);
+    }
+  }
+
+  private setupPwaRegistration(): void {
+    if (typeof window === "undefined") return;
+    try {
+      this.updateSWFn = registerSW({
+        immediate: true,
+        onNeedRefresh: () => {
+          this.pwaNeedRefresh = true;
+          this.pushToast(
+            this.tr("toast.pwa_update_available"),
+            "info",
+            0,
+            [
+              {
+                label: this.tr("toast.pwa_update_action"),
+                onClick: () => this.applyPwaUpdate(),
+              },
+            ],
+          );
+        },
+        onOfflineReady: () => {
+          this.pwaOfflineReady = true;
+        },
+      });
+    } catch {
+      // Ignored in dev or non-SW environments
+    }
+  }
+
+  private setupThemeMediaListener(): void {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    this.mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+    this.mediaQuery.addEventListener("change", () => {
+      if (this.snap.settings.theme === "system") {
+        this.applyThemeToDocument("system");
+      }
+    });
+  }
+
+  private applyThemeToDocument(mode: ThemeMode): void {
+    if (typeof document === "undefined") return;
+    const isDark =
+      mode === "dark" ||
+      (mode === "system" && Boolean(this.mediaQuery?.matches));
+    document.documentElement.classList.toggle("dark", isDark);
+  }
+
+  dispose(): void {
+    this.unsubscribeController?.();
+    this.controller.dispose();
+  }
+}
+
+export const appBridge = new ReactiveAppBridge();

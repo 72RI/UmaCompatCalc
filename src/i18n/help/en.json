@@ -1,0 +1,232 @@
+{
+  "search": {
+    "title": "How to Use Legacy Search",
+    "lead": "Simply pick the Trainee you want to raise and UmaSearch automatically calculates the highest-affinity inheritance trees (2 Parents + 4 Grandparents). Results update in real time whenever you change any condition.",
+    "quickStartHeading": "Quick Start",
+    "quickStart": [
+      "Select your target Trainee from the \"Trainee:\" dropdown at the top left.",
+      "The search runs automatically and displays the highest-affinity combinations as cards below.",
+      "Click any result card to view the expanded lineage tree and full score breakdown (base affinity + shared G1 races)."
+    ],
+    "sections": [
+      {
+        "heading": "How to Refine or Change Results",
+        "recipes": [
+          {
+            "goal": "Lock a specific character as a Parent or Grandparent",
+            "steps": [
+              "Choose a character directly from the dropdown for Parent 1 / Parent 2 / Grand 1–4.",
+              "Optimal combinations for the remaining open slots are recalculated immediately."
+            ]
+          },
+          {
+            "goal": "Restrict candidates per slot (e.g., owned characters only or Dirt runners)",
+            "steps": [
+              "Click the \"Pool\" button next to any Parent or Grandparent slot.",
+              "Pick a saved profile (you can also check \"Invert profile\" to allow everyone NOT in an exclusion list) or manually check characters for a one-time pool."
+            ]
+          },
+          {
+            "goal": "Exclude unowned characters across the entire search",
+            "steps": [
+              "Choose your unowned profile from the \"Exclude:\" dropdown in the top bar (create profiles in the Profile Manager tab)."
+            ]
+          },
+          {
+            "goal": "Allow or forbid duplicate characters across Parents and Grandparents",
+            "steps": [
+              "Toggle the \"Allow Duplicate Legacies\" checkbox.",
+              "When OFF (default), all 7 characters in the tree are distinct. When ON, cross-branch duplicates (such as sharing a Grandparent between Parent 1 and Parent 2) are allowed, while structurally illegal in-game duplicates remain blocked."
+            ]
+          },
+          {
+            "goal": "Avoid seeing the same Parent pair repeatedly / compare Grandparent variants",
+            "steps": [
+              "Adjust \"Max per Parent Pair:\".",
+              "At 1 (default), only the best Grandparent layout is shown per unique Parent pair so you can compare diverse Parents. Increase it to see alternative Grandparent sets under the same Parent pair."
+            ]
+          },
+          {
+            "goal": "View more candidate results",
+            "steps": [
+              "Change \"Max Results:\" (1–300, default 30) to show more or fewer top combinations."
+            ]
+          },
+          {
+            "goal": "Include Shared G1 Race Bonus (+3 per shared G1 win)",
+            "steps": [
+              "Check \"Include Shared G1 Race Bonus (+3/G1)\" in the top bar.",
+              "By default, each character's URA Scenario career goal G1 races are bundled. Shared G1 wins between Parents and between each Parent and their Grandparents are automatically added (Classic and Senior editions of the same G1 are normalized as one race, matching in-game rules)."
+            ],
+            "note": "Default goal data is based on URA Scenario objectives and may include very difficult races (near-loss events), and may differ from your actual trained legacies' race histories. Treat bonus-included scores as a reference or planning baseline, and customize races in \"G1 Race Editor\" as needed."
+          },
+          {
+            "goal": "Use a result as a starting point and swap out specific slots",
+            "steps": [
+              "Click a result card to open Details, then click \"Load onto Board\".",
+              "Reset only the slots you want to re-optimize back to \"Unselected\" or pick another character to recalculate immediately."
+            ]
+          }
+        ]
+      },
+      {
+        "heading": "Buttons & Indicators",
+        "items": [
+          {
+            "label": "Affinity Symbols (◎ / ◉ / ▲)",
+            "detail": "◎ indicates 151+ affinity, ◉ indicates 51–150, and ▲ indicates 50 or below."
+          },
+          {
+            "label": "Red Border Validation Error",
+            "detail": "If you manually lock the same character into structurally invalid positions (e.g., both Parents or within one Trainee–Parent–Grandparent line), conflicting slots highlight in red and search pauses until resolved."
+          },
+          {
+            "label": "Reset All",
+            "detail": "Clears all locked characters and slot candidate pools on the board."
+          },
+          {
+            "label": "Copy Query URL",
+            "detail": "Copies a shareable URL containing the current board locks and options for opening on another device or sharing on Discord/SNS."
+          },
+          {
+            "label": "Check Data Update",
+            "detail": "Checks and fetches the latest affinity data. When new characters appear, you can add them directly to your exclusion profile from the notification."
+          },
+          {
+            "label": "Export JSON / Import JSON / Legacy",
+            "detail": "Backs up or restores all profiles, G1 edits, and settings. Legacy desktop settings.json files are automatically recognized and imported."
+          },
+          {
+            "label": "Persist Storage (HTTPS & supported browsers only)",
+            "detail": "Requests persistent storage permission so the browser will not automatically evict your saved data."
+          }
+        ]
+      }
+    ]
+  },
+  "profiles": {
+    "title": "How to Use Profile Manager",
+    "lead": "Save named groups of characters—such as \"Unowned\", \"Spark Farming Pool\", or \"Dirt Runners\"—and reuse them as either a global exclusion list or per-slot candidate pools.",
+    "quickStartHeading": "Quick Start (Creating an Unowned Exclusion List)",
+    "quickStart": [
+      "Click \"New\" at the top and enter a profile name (up to 40 characters).",
+      "Check the characters you want in the list (e.g., characters you do not own).",
+      "Check \"Use as Global Exclusion\" and click \"Save Profile\" to exclude them from all searches."
+    ],
+    "sections": [
+      {
+        "heading": "Task Guides",
+        "recipes": [
+          {
+            "goal": "Check or uncheck many characters quickly",
+            "steps": [
+              "Type part of a character name in the filter box to narrow the list in real time.",
+              "Use \"Select All\", \"Clear All\", and \"Invert Selection\" on currently visible characters, or \"Select Row\" / \"Clear Row\" on each kana group card."
+            ],
+            "note": "If you own fewer characters than you are missing, check the ones you own and click \"Invert Selection\" to build your unowned list in one click."
+          },
+          {
+            "goal": "Use a profile only for specific slots",
+            "steps": [
+              "Save the profile with \"Use as Global Exclusion\" unchecked.",
+              "In Legacy Search, click the \"Pool\" button beside any Parent or Grandparent slot to apply it."
+            ]
+          },
+          {
+            "goal": "Create a variation of an existing profile",
+            "steps": [
+              "Click \"Duplicate\" to copy the current profile's character list into a new editable profile."
+            ]
+          },
+          {
+            "goal": "Transfer profiles between PC and phone or share with others",
+            "steps": [
+              "Sender: Click \"Copy Share Code\" to copy a compact UMA01... code (up to ~40 chars). Only the character checklist is encoded—profile names are not included.",
+              "Receiver: Paste the code and choose \"Apply to Current\" (overwrites the selected profile—ideal for syncing your own devices without duplicates) or \"Import as New\" (prompts for a new profile name)."
+            ]
+          }
+        ]
+      },
+      {
+        "heading": "Notes & Tips",
+        "notes": [
+          "Checkbox changes are not saved until you click \"Save Profile\".",
+          "Share codes use an append-only permanent character ID ledger, so codes created earlier stay valid even after new characters are added.",
+          "Your data is stored locally in the browser (IndexedDB). We recommend periodically exporting a backup via \"Export JSON\" in the top bar."
+        ]
+      }
+    ]
+  },
+  "g1": {
+    "title": "How to Use G1 Race Editor",
+    "lead": "View and customize each character's guaranteed G1 race wins used when \"Include Shared G1 Race Bonus (+3/G1)\" is enabled. By default, each character's URA Scenario career goal G1 races are bundled, and you can register newly released characters or tailor races to your own spark farming rotation.",
+    "quickStartHeading": "Quick Start",
+    "quickStart": [
+      "Pick a character from \"Target:\" (check \"Unregistered Only\" to filter to characters without G1 entries yet).",
+      "Switch between the \"Junior\", \"Classic\", and \"Senior\" tabs and check the G1 races the character wins.",
+      "Click \"Save & Next\" to save and jump to the next character. Changes apply to Legacy Search immediately."
+    ],
+    "sections": [
+      {
+        "heading": "Task Guides",
+        "recipes": [
+          {
+            "goal": "Include optional G1 races from your spark farming rotation",
+            "steps": [
+              "Select the character, check the extra G1 races you plan to win beyond career goals, and click \"Save & Next\".",
+              "Characters modified from default data are marked with an asterisk (*) in the dropdown."
+            ]
+          },
+          {
+            "goal": "Restore a character back to bundled defaults",
+            "steps": [
+              "Select a modified character (marked with *) and click the \"Reset to Default\" button that appears in the toolbar.",
+              "Only that character's custom override is removed."
+            ]
+          },
+          {
+            "goal": "Quickly fill in newly released characters",
+            "steps": [
+              "Check \"Unregistered Only\" so only characters lacking G1 data appear in the target list.",
+              "Check their races and repeat \"Save & Next\" to work through them in order."
+            ]
+          }
+        ]
+      },
+      {
+        "heading": "Common Questions & Rules",
+        "items": [
+          {
+            "label": "Why are some races disabled (grayed out)?",
+            "detail": "Races held in the exact same turn (e.g., Japanese Derby and Oaks in Late May Classic) are mutually exclusive in-game, so checking one disables the others. Uncheck the selected race first to switch."
+          },
+          {
+            "label": "Do Classic & Senior wins of the same G1 count as +6?",
+            "detail": "No. Matching in-game rules, identical G1 races across Classic and Senior years are normalized as a single race (no double counting). Conversely, a Classic win paired with a Senior win of the same G1 correctly awards +3."
+          },
+          {
+            "label": "Differences between bundled defaults and actual in-game scores",
+            "detail": "Bundled defaults are derived from URA Scenario career goals, which include very challenging objectives (near-loss events) and may differ from your actual legacy characters' race records. Please use bonus-included scores as a reference or planning baseline and edit races here to match your actual rosters."
+          }
+        ]
+      },
+      {
+        "heading": "Buttons & Storage Notes",
+        "items": [
+          {
+            "label": "Clear",
+            "detail": "Unchecks all races for the current character (not saved until you click Save & Next)."
+          },
+          {
+            "label": "Export JSON",
+            "detail": "Exports the full merged G1 dataset (defaults + your edits) as a JSON file."
+          },
+          {
+            "label": "Safe across app updates",
+            "detail": "Your edits are stored as per-character diffs against bundled defaults, so future app updates adding new default G1 data will not overwrite your customizations."
+          }
+        ]
+      }
+    ]
+  }
+}

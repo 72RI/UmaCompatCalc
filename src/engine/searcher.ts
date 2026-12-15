@@ -1,0 +1,1367 @@
+/**
+ * UmaSearch Compatibility Calculation & Exact Best-First Tree Puzzle Search Engine.
+ * Faithful, high-speed TypeScript port of Python 3.15 core/searcher.py.
+ */
+
+import {
+  buildCompactBitMasks,
+  compareCodePoint,
+  popcnt32,
+  scoreIntersectionPair,
+  scoreMaskWords,
+  type CompactBitMaskSet,
+  type WeightDeltaMask,
+} from "./bitset";
+import { MinHeap, TripletMinHeap } from "./heap";
+import { parseSourceKt } from "./parser";
+import type {
+  AssignmentTuple,
+  G1RaceMap,
+  RacePairDetail,
+  ScoreBreakdown,
+  SearchPuzzlePathOptions,
+  SearchResult,
+  SlotNodeId,
+  SolveTreeOptions,
+} from "./types";
+
+interface BranchCandidate {
+  readonly g1: number;
+  readonly g2: number;
+  readonly score: number;
+}
+
+interface CandidateBranch {
+  readonly maxScore: number;
+  get(idx: number): BranchCandidate | undefined;
+}
+
+interface SingleScore {
+  readonly score: number;
+  readonly id: number;
+}
+
+class LazySameDomainBranch implements CandidateBranch {
+  readonly maxScore: number;
+  private readonly singleScores: readonly SingleScore[];
+  private readonly n: number;
+  private readonly ranks: Int32Array;
+  private readonly cache: BranchCandidate[] = [];
+  private readonly heap = new TripletMinHeap();
+
+  constructor(singleScores: readonly SingleScore[], ranks: Int32Array) {
+    this.singleScores = singleScores;
+    this.n = singleScores.length;
+    this.ranks = ranks;
+    if (this.n >= 2) {
+      const sum = singleScores[0].score + singleScores[1].score;
+      this.maxScore = sum;
+      this.heap.push(-sum, 0, 1);
+    } else {
+      this.maxScore = 0;
+    }
+  }
+
+  get(idx: number): BranchCandidate | undefined {
+    const cache = this.cache;
+    if (idx < cache.length) {
+      return cache[idx];
+    }
+    const heap = this.heap;
+    const ss = this.singleScores;
+    const n = this.n;
+    const ranks = this.ranks;
+
+    while (cache.length <= idx) {
+      if (!heap.pop()) {
+        return undefined;
+      }
+      const score = -heap.outKey;
+      const i = heap.outA;
+      const j = heap.outB;
+      const g1 = ss[i].id;
+      const g2 = ss[j].id;
+
+      if (ranks[g1] <= ranks[g2]) {
+        cache.push({ g1, g2, score });
+      } else {
+        cache.push({ g1: g2, g2: g1, score });
+      }
+
+      const nj = j + 1;
+      if (nj < n) {
+        heap.push(-(ss[i].score + ss[nj].score), i, nj);
+      }
+      if (j === i + 1) {
+        const ni = i + 1;
+        const ni2 = ni + 1;
+        if (ni2 < n) {
+          heap.push(-(ss[ni].score + ss[ni2].score), ni, ni2);
+        }
+      }
+    }
+    return cache[idx];
+  }
+}
+
+class LazyDiffDomainBranch implements CandidateBranch {
+  readonly maxScore: number;
+  private readonly s1: readonly SingleScore[];
+  private readonly s2: readonly SingleScore[];
+  private readonly n1: number;
+  private readonly n2: number;
+  private readonly ranks: Int32Array;
+  private readonly cache: BranchCandidate[] = [];
+  private readonly heap = new TripletMinHeap();
+  private readonly seen = new Set<number>();
+
+  constructor(
+    s1: readonly SingleScore[],
+    s2: readonly SingleScore[],
+    ranks: Int32Array,
+  ) {
+    this.s1 = s1;
+    this.s2 = s2;
+    this.n1 = s1.length;
+    this.n2 = s2.length;
+    this.ranks = ranks;
+
+    if (this.n1 > 0 && this.n2 > 0) {
+      this.heap.push(-(s1[0].score + s2[0].score), 0, 0);
+      const first = this.get(0);
+      this.maxScore = first ? first.score : 0;
+    } else {
+      this.maxScore = 0;
+    }
+  }
+
+  get(idx: number): BranchCandidate | undefined {
+    const cache = this.cache;
+    if (idx < cache.length) {
+      return cache[idx];
+    }
+    const heap = this.heap;
+    const s1 = this.s1;
+    const s2 = this.s2;
+    const n1 = this.n1;
+    const n2 = this.n2;
+    const seen = this.seen;
+    const ranks = this.ranks;
+
+    while (cache.length <= idx) {
+      if (!heap.pop()) {
+        return undefined;
+      }
+      const score = -heap.outKey;
+      const i = heap.outA;
+      const j = heap.outB;
+
+      const nj = j + 1;
+      if (nj < n2) {
+        heap.push(-(s1[i].score + s2[nj].score), i, nj);
+      }
+      if (j === 0) {
+        const ni = i + 1;
+        if (ni < n1) {
+          heap.push(-(s1[ni].score + s2[0].score), ni, 0);
+        }
+      }
+
+      const g1 = s1[i].id;
+      const g2 = s2[j].id;
+      if (g1 === g2) {
+        continue;
+      }
+      const lo = ranks[g1] <= ranks[g2] ? g1 : g2;
+      const hi = ranks[g1] <= ranks[g2] ? g2 : g1;
+      const pairKey = (lo << 16) | hi;
+      if (seen.has(pairKey)) {
+        continue;
+      }
+      seen.add(pairKey);
+      cache.push({ g1: lo, g2: hi, score });
+    }
+    return cache[idx];
+  }
+}
+
+class StaticBranch implements CandidateBranch {
+  readonly maxScore: number;
+  private readonly cache: readonly BranchCandidate[];
+
+  constructor(items: readonly BranchCandidate[]) {
+    this.cache = items;
+    this.maxScore = items.length > 0 ? items[0].score : 0;
+  }
+
+  get(idx: number): BranchCandidate | undefined {
+    return idx < this.cache.length ? this.cache[idx] : undefined;
+  }
+}
+
+function compareResultsAsc(a: SearchResult, b: SearchResult): number {
+  if (a.score !== b.score) {
+    return a.score - b.score;
+  }
+  const aa = a.assignment;
+  const ba = b.assignment;
+  for (let i = 0; i < 7; i++) {
+    const cmp = compareCodePoint(aa[i], ba[i]);
+    if (cmp !== 0) return cmp;
+  }
+  return 0;
+}
+
+function arraysEqual(a: readonly number[], b: readonly number[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function stringArraysEqual(
+  a: readonly string[] | undefined,
+  b: readonly string[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+const MAX_3D_LRU_ENTRIES = 8;
+
+const G1_GRADE_SUFFIX_PATTERN = /（(?:クラシック|シニア)級）$/;
+
+/**
+ * Normalize a G1 race name for bonus calculation by stripping Classic/Senior grade suffixes.
+ * In Uma Musume, Classic & Senior editions of the same G1 race count as one shared race (no double counting,
+ * and cross-grade wins of the same race match for +3 bonus).
+ */
+export function normalizeG1RaceName(raceName: string): string {
+  return raceName.trim().replace(G1_GRADE_SUFFIX_PATTERN, "");
+}
+
+export class CompatibilitySearcher {
+  characterData: Map<string, Set<string>> = new Map();
+  elementScores: Map<string, number> = new Map();
+  characters: string[] = [];
+  charToIndex: Map<string, number> = new Map();
+  excludedChars: Set<string> = new Set();
+  activeExcludeProfile: string | null = null;
+  useRaceBonus = false;
+
+  private charRanks: Int32Array = new Int32Array(0);
+  private singleCharScores: Map<string, number> = new Map();
+  private masks2!: CompactBitMaskSet;
+  private masks3!: CompactBitMaskSet;
+  /** Flat n*n Uint16Array for 2-character compatibility scores */
+  private score2dTable: Uint16Array = new Uint16Array(0);
+  /** Small LRU cache of v1Id -> flat n*n Uint16Array 3-character compatibility scores */
+  private v13dCache: Map<number, Uint16Array> = new Map();
+  /** Effective G1 race map (character -> set of G1 race names) */
+  private g1RaceMap: Map<string, Set<string>> = new Map();
+  /** Flat n*n Uint16Array for common G1 race bonus (+3 per common race) */
+  private raceBonusTable: Uint16Array = new Uint16Array(0);
+  private raceTableBuilt = false;
+
+  constructor(sourceContent: string, g1Races?: G1RaceMap) {
+    if (g1Races) {
+      this.setG1RaceMap(g1Races);
+    }
+    this.loadFromSource(sourceContent);
+  }
+
+  /**
+   * Reload engine from new Source.kt text.
+   * Preserves valid excluded characters and invalidates computed caches.
+   */
+  loadFromSource(sourceContent: string): void {
+    const parsed = parseSourceKt(sourceContent);
+    this.characterData = parsed.characterData;
+    this.elementScores = parsed.elementScores;
+    this.characters = parsed.characters;
+
+    this.charToIndex = new Map();
+    for (let i = 0; i < this.characters.length; i++) {
+      this.charToIndex.set(this.characters[i], i);
+    }
+
+    // Unicode code-point rank matching Python's sorted(self.characters)
+    const sortedNames = this.characters.slice().sort(compareCodePoint);
+    const rankMap = new Map<string, number>();
+    for (let r = 0; r < sortedNames.length; r++) {
+      rankMap.set(sortedNames[r], r);
+    }
+    this.charRanks = new Int32Array(this.characters.length);
+    for (let i = 0; i < this.characters.length; i++) {
+      this.charRanks[i] = rankMap.get(this.characters[i])!;
+    }
+
+    // Single-character total element score
+    this.singleCharScores = new Map();
+    for (const [name, elems] of this.characterData) {
+      let sum = 0;
+      for (const e of elems) {
+        sum += this.elementScores.get(e) ?? 1;
+      }
+      this.singleCharScores.set(name, sum);
+    }
+
+    // Element frequency map
+    const freq = new Map<string, number>();
+    for (const elems of this.characterData.values()) {
+      for (const e of elems) {
+        freq.set(e, (freq.get(e) ?? 0) + 1);
+      }
+    }
+
+    this.masks2 = buildCompactBitMasks(
+      this.characters,
+      this.characterData,
+      this.elementScores,
+      freq,
+      2,
+    );
+    this.masks3 = buildCompactBitMasks(
+      this.characters,
+      this.characterData,
+      this.elementScores,
+      freq,
+      3,
+    );
+
+    this.build2dScoreTable();
+    this.v13dCache.clear();
+    this.raceTableBuilt = false;
+
+    // Re-filter excluded chars against updated roster
+    if (this.excludedChars.size > 0) {
+      const nextExcluded = new Set<string>();
+      for (const c of this.excludedChars) {
+        if (this.charToIndex.has(c)) {
+          nextExcluded.add(c);
+        }
+      }
+      this.excludedChars = nextExcluded;
+    }
+  }
+
+  setUseRaceBonus(enabled: boolean): void {
+    this.useRaceBonus = enabled;
+  }
+
+  setG1RaceMap(g1Races: G1RaceMap): void {
+    this.g1RaceMap = new Map();
+    for (const [chara, races] of Object.entries(g1Races)) {
+      const normalized = new Set<string>();
+      for (const r of races) {
+        const clean = normalizeG1RaceName(r);
+        if (clean) normalized.add(clean);
+      }
+      this.g1RaceMap.set(chara, normalized);
+    }
+    this.raceTableBuilt = false;
+  }
+
+  setExcludedCharacters(
+    excluded: Iterable<string>,
+    profileName: string | null = null,
+  ): void {
+    const next = new Set<string>();
+    for (const raw of excluded) {
+      const s = raw.trim();
+      if (this.charToIndex.has(s)) {
+        next.add(s);
+      }
+    }
+    this.excludedChars = next;
+    this.activeExcludeProfile = profileName;
+  }
+
+  clearExcludedCharacters(): void {
+    this.excludedChars.clear();
+    this.activeExcludeProfile = null;
+  }
+
+  getAvailableCharacters(): string[] {
+    if (this.excludedChars.size === 0) {
+      return this.characters.slice();
+    }
+    return this.characters.filter((c) => !this.excludedChars.has(c));
+  }
+
+  private build2dScoreTable(): void {
+    const n = this.characters.length;
+    const table = new Uint16Array(n * n);
+    const { masks, nonZero, wordsPerMask, deltas } = this.masks2;
+
+    for (let i = 0; i < n; i++) {
+      if (nonZero[i] === 0) continue;
+      const offI = i * wordsPerMask;
+      const rowI = i * n;
+      for (let j = i + 1; j < n; j++) {
+        if (nonZero[j] === 0) continue;
+        const s = scoreIntersectionPair(
+          masks,
+          offI,
+          j * wordsPerMask,
+          wordsPerMask,
+          deltas,
+        );
+        if (s > 0) {
+          table[rowI + j] = s;
+          table[j * n + i] = s;
+        }
+      }
+    }
+    this.score2dTable = table;
+  }
+
+  private ensureRaceBonusTable(): void {
+    if (this.raceTableBuilt) return;
+    const n = this.characters.length;
+    const table = new Uint16Array(n * n);
+
+    // Assign compact bit index to each unique G1 race
+    const raceToBit = new Map<string, number>();
+    for (let i = 0; i < n; i++) {
+      const races = this.g1RaceMap.get(this.characters[i]);
+      if (!races) continue;
+      for (const r of races) {
+        if (!raceToBit.has(r)) {
+          raceToBit.set(r, raceToBit.size);
+        }
+      }
+    }
+
+    const totalRaces = raceToBit.size;
+    if (totalRaces === 0) {
+      this.raceBonusTable = table;
+      this.raceTableBuilt = true;
+      return;
+    }
+
+    if (totalRaces <= 32) {
+      // Ultra-fast single 32-bit word path (normalized Uma Musume G1 count is 30)
+      const masks = new Uint32Array(n);
+      for (let i = 0; i < n; i++) {
+        const races = this.g1RaceMap.get(this.characters[i]);
+        if (!races) continue;
+        let m = 0;
+        for (const r of races) {
+          m |= 1 << raceToBit.get(r)!;
+        }
+        masks[i] = m >>> 0;
+      }
+
+      for (let i = 0; i < n; i++) {
+        const mi = masks[i];
+        if (mi === 0) continue;
+        const rowI = i * n;
+        for (let j = i + 1; j < n; j++) {
+          const common = mi & masks[j];
+          if (common !== 0) {
+            const bonus = popcnt32(common) * 3;
+            table[rowI + j] = bonus;
+            table[j * n + i] = bonus;
+          }
+        }
+      }
+    } else if (totalRaces <= 64) {
+      // Fast 2-word path for 33..64 races
+      const lo = new Uint32Array(n);
+      const hi = new Uint32Array(n);
+      for (let i = 0; i < n; i++) {
+        const races = this.g1RaceMap.get(this.characters[i]);
+        if (!races) continue;
+        let mLo = 0;
+        let mHi = 0;
+        for (const r of races) {
+          const bit = raceToBit.get(r)!;
+          if (bit < 32) {
+            mLo |= 1 << bit;
+          } else {
+            mHi |= 1 << (bit - 32);
+          }
+        }
+        lo[i] = mLo >>> 0;
+        hi[i] = mHi >>> 0;
+      }
+
+      for (let i = 0; i < n; i++) {
+        const li = lo[i];
+        const hiI = hi[i];
+        if (li === 0 && hiI === 0) continue;
+        const rowI = i * n;
+        for (let j = i + 1; j < n; j++) {
+          const cLo = li & lo[j];
+          const cHi = hiI & hi[j];
+          if (cLo !== 0 || cHi !== 0) {
+            const bonus = (popcnt32(cLo) + popcnt32(cHi)) * 3;
+            table[rowI + j] = bonus;
+            table[j * n + i] = bonus;
+          }
+        }
+      }
+    } else {
+      // General path if custom G1 races ever exceed 64
+      const wpm = Math.ceil(totalRaces / 32);
+      const rmasks = new Uint32Array(n * wpm);
+      const hasRace = new Uint8Array(n);
+      for (let i = 0; i < n; i++) {
+        const races = this.g1RaceMap.get(this.characters[i]);
+        if (!races || races.size === 0) continue;
+        const off = i * wpm;
+        hasRace[i] = 1;
+        for (const r of races) {
+          const bit = raceToBit.get(r)!;
+          rmasks[off + (bit >>> 5)] |= 1 << (bit & 31);
+        }
+      }
+
+      for (let i = 0; i < n; i++) {
+        if (hasRace[i] === 0) continue;
+        const offI = i * wpm;
+        const rowI = i * n;
+        for (let j = i + 1; j < n; j++) {
+          if (hasRace[j] === 0) continue;
+          const offJ = j * wpm;
+          let count = 0;
+          for (let w = 0; w < wpm; w++) {
+            const c = rmasks[offI + w] & rmasks[offJ + w];
+            if (c !== 0) count += popcnt32(c);
+          }
+          if (count > 0) {
+            const bonus = count * 3;
+            table[rowI + j] = bonus;
+            table[j * n + i] = bonus;
+          }
+        }
+      }
+    }
+
+    this.raceBonusTable = table;
+    this.raceTableBuilt = true;
+  }
+
+  getRaceBonus(c1: string, c2: string): number {
+    if (!this.useRaceBonus) return 0;
+    this.ensureRaceBonusTable();
+    const i1 = this.charToIndex.get(c1);
+    const i2 = this.charToIndex.get(c2);
+    if (i1 !== undefined && i2 !== undefined) {
+      return this.raceBonusTable[i1 * this.characters.length + i2];
+    }
+    return this.getCommonRaces(c1, c2).length * 3;
+  }
+
+  getCommonRaces(c1: string, c2: string): string[] {
+    if (c1 === c2) return [];
+    const r1 = this.g1RaceMap.get(c1);
+    const r2 = this.g1RaceMap.get(c2);
+    if (!r1 || !r2) return [];
+    const common: string[] = [];
+    for (const r of r1) {
+      if (r2.has(r)) common.push(r);
+    }
+    common.sort(compareCodePoint);
+    return common;
+  }
+
+  private getV13dTable(v1Id: number): Uint16Array {
+    const cached = this.v13dCache.get(v1Id);
+    if (cached !== undefined) {
+      // Refresh LRU recency
+      this.v13dCache.delete(v1Id);
+      this.v13dCache.set(v1Id, cached);
+      return cached;
+    }
+
+    const n = this.characters.length;
+    const table = new Uint16Array(n * n);
+    const { masks, nonZero, wordsPerMask, deltas } = this.masks3;
+
+    if (nonZero[v1Id] === 0) {
+      this.storeV13dCache(v1Id, table);
+      return table;
+    }
+
+    const v1Off = v1Id * wordsPerMask;
+
+    // Collect only non-zero words of v1's 3D mask (typically 2-6 words out of 6!)
+    const activeWordIdx: number[] = [];
+    const activeV1Word: number[] = [];
+    for (let w = 0; w < wordsPerMask; w++) {
+      const vw = masks[v1Off + w];
+      if (vw !== 0) {
+        activeWordIdx.push(w);
+        activeV1Word.push(vw);
+      }
+    }
+
+    const awLen = activeWordIdx.length;
+    if (awLen === 0) {
+      this.storeV13dCache(v1Id, table);
+      return table;
+    }
+
+    // Build compact per-character masks intersected with v1 (only active words)
+    const v1Masks = new Uint32Array(n * awLen);
+    const v1Has = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      if (i === v1Id || nonZero[i] === 0) continue;
+      const srcOff = i * wordsPerMask;
+      const dstOff = i * awLen;
+      let any = 0;
+      for (let k = 0; k < awLen; k++) {
+        const m = masks[srcOff + activeWordIdx[k]] & activeV1Word[k];
+        v1Masks[dstOff + k] = m;
+        any |= m;
+      }
+      if (any !== 0) v1Has[i] = 1;
+    }
+
+    // Build active deltas compacted to active words
+    const activeDeltas: WeightDeltaMask[] = [];
+    for (const d of deltas) {
+      const compact = new Uint32Array(awLen);
+      let any = 0;
+      for (let k = 0; k < awLen; k++) {
+        const mw = d.words[activeWordIdx[k]] & activeV1Word[k];
+        compact[k] = mw;
+        any |= mw;
+      }
+      if (any !== 0) {
+        activeDeltas.push({ delta: d.delta, words: compact });
+      }
+    }
+
+    const nD = activeDeltas.length;
+    if (nD === 0) {
+      for (let i = 0; i < n - 1; i++) {
+        if (v1Has[i] === 0) continue;
+        const offI = i * awLen;
+        const rowI = i * n;
+        for (let j = i + 1; j < n; j++) {
+          if (v1Has[j] === 0) continue;
+          const offJ = j * awLen;
+          let s = 0;
+          for (let k = 0; k < awLen; k++) {
+            const m = v1Masks[offI + k] & v1Masks[offJ + k];
+            if (m !== 0) s += popcnt32(m);
+          }
+          if (s > 0) {
+            table[rowI + j] = s;
+            table[j * n + i] = s;
+          }
+        }
+      }
+    } else if (nD === 1) {
+      const d0 = activeDeltas[0].delta;
+      const w0 = activeDeltas[0].words;
+      for (let i = 0; i < n - 1; i++) {
+        if (v1Has[i] === 0) continue;
+        const offI = i * awLen;
+        const rowI = i * n;
+        for (let j = i + 1; j < n; j++) {
+          if (v1Has[j] === 0) continue;
+          const offJ = j * awLen;
+          let s = 0;
+          for (let k = 0; k < awLen; k++) {
+            const m = v1Masks[offI + k] & v1Masks[offJ + k];
+            if (m !== 0) {
+              s += popcnt32(m);
+              const sub = m & w0[k];
+              if (sub !== 0) s += d0 * popcnt32(sub);
+            }
+          }
+          if (s > 0) {
+            table[rowI + j] = s;
+            table[j * n + i] = s;
+          }
+        }
+      }
+    } else {
+      for (let i = 0; i < n - 1; i++) {
+        if (v1Has[i] === 0) continue;
+        const offI = i * awLen;
+        const rowI = i * n;
+        for (let j = i + 1; j < n; j++) {
+          if (v1Has[j] === 0) continue;
+          const offJ = j * awLen;
+          let s = 0;
+          for (let k = 0; k < awLen; k++) {
+            const m = v1Masks[offI + k] & v1Masks[offJ + k];
+            if (m !== 0) {
+              s += popcnt32(m);
+              for (let d = 0; d < nD; d++) {
+                const sub = m & activeDeltas[d].words[k];
+                if (sub !== 0) {
+                  s += activeDeltas[d].delta * popcnt32(sub);
+                }
+              }
+            }
+          }
+          if (s > 0) {
+            table[rowI + j] = s;
+            table[j * n + i] = s;
+          }
+        }
+      }
+    }
+
+    this.storeV13dCache(v1Id, table);
+    return table;
+  }
+
+  private storeV13dCache(v1Id: number, table: Uint16Array): void {
+    if (this.v13dCache.size >= MAX_3D_LRU_ENTRIES) {
+      const oldestKey = this.v13dCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.v13dCache.delete(oldestKey);
+      }
+    }
+    this.v13dCache.set(v1Id, table);
+  }
+
+  /**
+   * Compute common compatibility score for 1, 2, 3, or N characters.
+   * Mirrors Python CompatibilitySearcher._common_elements_score().
+   */
+  commonElementsScore(chars: readonly string[]): number {
+    const len = chars.length;
+    if (len === 0) return 0;
+    if (len === 1) {
+      return this.singleCharScores.get(chars[0]) ?? 0;
+    }
+
+    const n = this.characters.length;
+    if (len === 2) {
+      const i0 = this.charToIndex.get(chars[0]);
+      const i1 = this.charToIndex.get(chars[1]);
+      if (i0 === undefined || i1 === undefined || i0 === i1) return 0;
+      return this.score2dTable[i0 * n + i1];
+    }
+
+    if (len === 3) {
+      const i0 = this.charToIndex.get(chars[0]);
+      const i1 = this.charToIndex.get(chars[1]);
+      const i2 = this.charToIndex.get(chars[2]);
+      if (i0 === undefined || i1 === undefined || i2 === undefined) return 0;
+      if (i0 === i1 || i0 === i2 || i1 === i2) return 0;
+
+      const { masks, wordsPerMask, deltas } = this.masks3;
+      const o0 = i0 * wordsPerMask;
+      const o1 = i1 * wordsPerMask;
+      const o2 = i2 * wordsPerMask;
+      let score = 0;
+      const dLen = deltas.length;
+      for (let w = 0; w < wordsPerMask; w++) {
+        const m = masks[o0 + w] & masks[o1 + w] & masks[o2 + w];
+        if (m === 0) continue;
+        score += popcnt32(m);
+        for (let d = 0; d < dLen; d++) {
+          const sub = m & deltas[d].words[w];
+          if (sub !== 0) {
+            score += deltas[d].delta * popcnt32(sub);
+          }
+        }
+      }
+      return score;
+    }
+
+    // 4+ characters (general path)
+    const firstIdx = this.charToIndex.get(chars[0]);
+    if (firstIdx === undefined) return 0;
+    const { masks, wordsPerMask, deltas } = this.masks3;
+    const acc = new Uint32Array(wordsPerMask);
+    const firstOff = firstIdx * wordsPerMask;
+    for (let w = 0; w < wordsPerMask; w++) {
+      acc[w] = masks[firstOff + w];
+    }
+
+    for (let c = 1; c < len; c++) {
+      const ci = this.charToIndex.get(chars[c]);
+      if (ci === undefined) return 0;
+      const off = ci * wordsPerMask;
+      let any = 0;
+      for (let w = 0; w < wordsPerMask; w++) {
+        const v = acc[w] & masks[off + w];
+        acc[w] = v;
+        any |= v;
+      }
+      if (any === 0) return 0;
+    }
+    return scoreMaskWords(acc, wordsPerMask, deltas);
+  }
+
+  /**
+   * Compute full itemized breakdown for a 7-character inheritance tree.
+   */
+  calculateTreeBreakdown(
+    assignment: AssignmentTuple,
+    useRaceBonus: boolean = this.useRaceBonus,
+  ): ScoreBreakdown {
+    const [v1, v2, v3, v4, v5, v6, v7] = assignment;
+    const childParent1 = this.commonElementsScore([v1, v2]);
+    const childParent2 = this.commonElementsScore([v1, v3]);
+    const parent1Parent2 = this.commonElementsScore([v2, v3]);
+    const leftGrand1 = this.commonElementsScore([v1, v2, v4]);
+    const leftGrand2 = this.commonElementsScore([v1, v2, v5]);
+    const rightGrand3 = this.commonElementsScore([v1, v3, v6]);
+    const rightGrand4 = this.commonElementsScore([v1, v3, v7]);
+
+    const baseCompat =
+      childParent1 +
+      childParent2 +
+      parent1Parent2 +
+      leftGrand1 +
+      leftGrand2 +
+      rightGrand3 +
+      rightGrand4;
+
+    const pairSpecs: Array<{
+      pair: [string, string];
+      label: RacePairDetail["label"];
+    }> = [
+      { pair: [v2, v3], label: "p1-p2" },
+      { pair: [v2, v4], label: "p1-g1" },
+      { pair: [v2, v5], label: "p1-g2" },
+      { pair: [v3, v6], label: "p2-g3" },
+      { pair: [v3, v7], label: "p2-g4" },
+    ];
+
+    let raceBonusTotal = 0;
+    const racePairs: RacePairDetail[] = pairSpecs.map(({ pair, label }) => {
+      const commonRaces = this.getCommonRaces(pair[0], pair[1]);
+      const bonus = useRaceBonus ? commonRaces.length * 3 : 0;
+      raceBonusTotal += bonus;
+      return { pair, label, bonus, commonRaces };
+    });
+
+    return {
+      total: baseCompat + raceBonusTotal,
+      baseCompat,
+      raceBonusTotal,
+      childParent1,
+      childParent2,
+      parent1Parent2,
+      leftGrand1,
+      leftGrand2,
+      rightGrand3,
+      rightGrand4,
+      racePairs,
+    };
+  }
+
+  private makeBranch(
+    v1Id: number,
+    vpId: number,
+    c3Table: Uint16Array,
+    rbTable: Uint16Array | null,
+    n: number,
+    domG1Ids: readonly number[],
+    domG2Ids: readonly number[],
+    fixedG1Id: number | null,
+    fixedG2Id: number | null,
+    allowDuplicates: boolean,
+  ): CandidateBranch {
+    const ranks = this.charRanks;
+    const rowOff = vpId * n;
+
+    if (fixedG1Id !== null && fixedG2Id !== null) {
+      if (
+        !allowDuplicates &&
+        (fixedG1Id === fixedG2Id ||
+          fixedG1Id === v1Id ||
+          fixedG1Id === vpId ||
+          fixedG2Id === v1Id ||
+          fixedG2Id === vpId)
+      ) {
+        return new StaticBranch([]);
+      }
+      const s1 =
+        c3Table[rowOff + fixedG1Id] +
+        (rbTable !== null ? rbTable[rowOff + fixedG1Id] : 0);
+      const s2 =
+        c3Table[rowOff + fixedG2Id] +
+        (rbTable !== null ? rbTable[rowOff + fixedG2Id] : 0);
+      if (ranks[fixedG1Id] <= ranks[fixedG2Id]) {
+        return new StaticBranch([{ g1: fixedG1Id, g2: fixedG2Id, score: s1 + s2 }]);
+      }
+      return new StaticBranch([{ g1: fixedG2Id, g2: fixedG1Id, score: s1 + s2 }]);
+    }
+
+    if (fixedG1Id !== null || fixedG2Id !== null) {
+      const fg = fixedG1Id !== null ? fixedG1Id : fixedG2Id!;
+      if (!allowDuplicates && (fg === v1Id || fg === vpId)) {
+        return new StaticBranch([]);
+      }
+      const dom = fixedG1Id !== null ? domG2Ids : domG1Ids;
+      const s1 =
+        c3Table[rowOff + fg] + (rbTable !== null ? rbTable[rowOff + fg] : 0);
+      const rFg = ranks[fg];
+      const items: BranchCandidate[] = [];
+
+      if (rbTable === null) {
+        for (let k = 0; k < dom.length; k++) {
+          const g = dom[k];
+          if (g === v1Id || g === vpId || g === fg) continue;
+          const total = s1 + c3Table[rowOff + g];
+          if (rFg <= ranks[g]) {
+            items.push({ g1: fg, g2: g, score: total });
+          } else {
+            items.push({ g1: g, g2: fg, score: total });
+          }
+        }
+      } else {
+        for (let k = 0; k < dom.length; k++) {
+          const g = dom[k];
+          if (g === v1Id || g === vpId || g === fg) continue;
+          const total = s1 + c3Table[rowOff + g] + rbTable[rowOff + g];
+          if (rFg <= ranks[g]) {
+            items.push({ g1: fg, g2: g, score: total });
+          } else {
+            items.push({ g1: g, g2: fg, score: total });
+          }
+        }
+      }
+      items.sort((a, b) => b.score - a.score);
+      return new StaticBranch(items);
+    }
+
+    // Unfixed: compute 1D scores (<= N-2), sort descending, generate pairs lazily
+    if (arraysEqual(domG1Ids, domG2Ids)) {
+      const singleScores: SingleScore[] = [];
+      if (rbTable === null) {
+        for (let k = 0; k < domG1Ids.length; k++) {
+          const g = domG1Ids[k];
+          if (g === v1Id || g === vpId) continue;
+          singleScores.push({ score: c3Table[rowOff + g], id: g });
+        }
+      } else {
+        for (let k = 0; k < domG1Ids.length; k++) {
+          const g = domG1Ids[k];
+          if (g === v1Id || g === vpId) continue;
+          singleScores.push({
+            score: c3Table[rowOff + g] + rbTable[rowOff + g],
+            id: g,
+          });
+        }
+      }
+      singleScores.sort((a, b) => b.score - a.score);
+      return new LazySameDomainBranch(singleScores, ranks);
+    }
+
+    const s1List: SingleScore[] = [];
+    const s2List: SingleScore[] = [];
+    if (rbTable === null) {
+      for (let k = 0; k < domG1Ids.length; k++) {
+        const g = domG1Ids[k];
+        if (g === v1Id || g === vpId) continue;
+        s1List.push({ score: c3Table[rowOff + g], id: g });
+      }
+      for (let k = 0; k < domG2Ids.length; k++) {
+        const g = domG2Ids[k];
+        if (g === v1Id || g === vpId) continue;
+        s2List.push({ score: c3Table[rowOff + g], id: g });
+      }
+    } else {
+      for (let k = 0; k < domG1Ids.length; k++) {
+        const g = domG1Ids[k];
+        if (g === v1Id || g === vpId) continue;
+        s1List.push({
+          score: c3Table[rowOff + g] + rbTable[rowOff + g],
+          id: g,
+        });
+      }
+      for (let k = 0; k < domG2Ids.length; k++) {
+        const g = domG2Ids[k];
+        if (g === v1Id || g === vpId) continue;
+        s2List.push({
+          score: c3Table[rowOff + g] + rbTable[rowOff + g],
+          id: g,
+        });
+      }
+    }
+    s1List.sort((a, b) => b.score - a.score);
+    s2List.sort((a, b) => b.score - a.score);
+    return new LazyDiffDomainBranch(s1List, s2List, ranks);
+  }
+
+  /**
+   * Exact best-first search for the top maxResults inheritance trees.
+   * Mirrors Python CompatibilitySearcher.solve_tree_puzzle().
+   */
+  solveTreePuzzle(options: SolveTreeOptions): SearchResult[] {
+    const {
+      fixedNodes,
+      allowDuplicates,
+      maxResults = 10,
+      timeLimitSec = 120,
+      maxPerParent = null,
+      domainNodes = {},
+      useRaceBonus,
+    } = options;
+
+    const safeMaxResults =
+      typeof maxResults === "number" && Number.isFinite(maxResults)
+        ? Math.max(1, Math.floor(maxResults))
+        : 10;
+    const safeMaxPerParent =
+      maxPerParent === null || maxPerParent === undefined
+        ? null
+        : typeof maxPerParent === "number" && Number.isFinite(maxPerParent)
+          ? Math.max(1, Math.floor(maxPerParent))
+          : 1;
+
+    const useRb = useRaceBonus !== undefined ? useRaceBonus : this.useRaceBonus;
+    if (useRb) {
+      this.ensureRaceBonusTable();
+    }
+
+    const startTime = performance.now();
+    const timeLimitMs = timeLimitSec * 1000;
+    const c2i = this.charToIndex;
+    const chars = this.characters;
+    const n = chars.length;
+    const ranks = this.charRanks;
+
+    const v1 = fixedNodes[1];
+    if (!v1) {
+      throw new Error("The root node (1) is required.");
+    }
+    const v1Id = c2i.get(v1);
+    if (v1Id === undefined) {
+      return [];
+    }
+
+    const excluded = this.excludedChars;
+    const availIds: number[] = [];
+    if (excluded.size === 0) {
+      for (let i = 0; i < n; i++) availIds.push(i);
+    } else {
+      for (let i = 0; i < n; i++) {
+        if (!excluded.has(chars[i])) availIds.push(i);
+      }
+    }
+
+    const toIds = (names: readonly string[] | undefined): number[] => {
+      if (names === undefined) return availIds;
+      const seen = new Set<number>();
+      const ids: number[] = [];
+      for (let i = 0; i < names.length; i++) {
+        const id = c2i.get(names[i]);
+        if (id !== undefined && !seen.has(id)) {
+          seen.add(id);
+          ids.push(id);
+        }
+      }
+      return ids;
+    };
+
+    const hasFixed = (nodeId: SlotNodeId): boolean =>
+      Object.prototype.hasOwnProperty.call(fixedNodes, nodeId) &&
+      fixedNodes[nodeId] !== undefined;
+
+    const fixedId = (nodeId: SlotNodeId): number | null => {
+      if (!hasFixed(nodeId)) return null;
+      const id = c2i.get(fixedNodes[nodeId]!);
+      return id !== undefined ? id : null;
+    };
+
+    const v2Dom = hasFixed(2)
+      ? (() => {
+          const id = fixedId(2);
+          return id !== null ? [id] : [];
+        })()
+      : toIds(domainNodes[2]);
+
+    const v3Dom = hasFixed(3)
+      ? (() => {
+          const id = fixedId(3);
+          return id !== null ? [id] : [];
+        })()
+      : toIds(domainNodes[3]);
+
+    const dom4 = toIds(domainNodes[4]);
+    const dom5 = toIds(domainNodes[5]);
+    const dom6 = toIds(domainNodes[6]);
+    const dom7 = toIds(domainNodes[7]);
+
+    const f4 = fixedId(4);
+    const f5 = fixedId(5);
+    const f6 = fixedId(6);
+    const f7 = fixedId(7);
+
+    // Unknown fixed grandparent -> no valid solution
+    if (
+      (hasFixed(4) && f4 === null) ||
+      (hasFixed(5) && f5 === null) ||
+      (hasFixed(6) && f6 === null) ||
+      (hasFixed(7) && f7 === null)
+    ) {
+      return [];
+    }
+
+    const c3Table = this.getV13dTable(v1Id);
+    const rbTable = useRb ? this.raceBonusTable : null;
+
+    const sameBranchSpec =
+      f4 === f6 && f5 === f7 && arraysEqual(dom4, dom6) && arraysEqual(dom5, dom7);
+
+    const leftBranches = new Map<number, CandidateBranch>();
+    for (let k = 0; k < v2Dom.length; k++) {
+      const vp = v2Dom[k];
+      if (vp === v1Id) continue;
+      leftBranches.set(
+        vp,
+        this.makeBranch(
+          v1Id,
+          vp,
+          c3Table,
+          rbTable,
+          n,
+          dom4,
+          dom5,
+          f4,
+          f5,
+          allowDuplicates,
+        ),
+      );
+    }
+
+    let rightBranches: Map<number, CandidateBranch>;
+    if (sameBranchSpec && arraysEqual(v2Dom, v3Dom)) {
+      rightBranches = leftBranches;
+    } else {
+      rightBranches = new Map<number, CandidateBranch>();
+      for (let k = 0; k < v3Dom.length; k++) {
+        const vp = v3Dom[k];
+        if (vp === v1Id) continue;
+        if (sameBranchSpec && leftBranches.has(vp)) {
+          rightBranches.set(vp, leftBranches.get(vp)!);
+        } else {
+          rightBranches.set(
+            vp,
+            this.makeBranch(
+              v1Id,
+              vp,
+              c3Table,
+              rbTable,
+              n,
+              dom6,
+              dom7,
+              f6,
+              f7,
+              allowDuplicates,
+            ),
+          );
+        }
+      }
+    }
+
+    const isSymmetricSearch =
+      !hasFixed(2) &&
+      !hasFixed(3) &&
+      !hasFixed(4) &&
+      !hasFixed(5) &&
+      !hasFixed(6) &&
+      !hasFixed(7) &&
+      stringArraysEqual(domainNodes[2], domainNodes[3]) &&
+      stringArraysEqual(domainNodes[4], domainNodes[6]) &&
+      stringArraysEqual(domainNodes[5], domainNodes[7]);
+
+    const s2d = this.score2dTable;
+    const s2dV1Off = v1Id * n;
+
+    interface ParentPair {
+      ub: number;
+      base: number;
+      i2: number;
+      i3: number;
+    }
+    const parentPairs: ParentPair[] = [];
+
+    if (isSymmetricSearch) {
+      for (let idx2 = 0; idx2 < v2Dom.length; idx2++) {
+        const i2 = v2Dom[idx2];
+        if (i2 === v1Id) continue;
+        const r2 = ranks[i2];
+        const b2 = s2d[s2dV1Off + i2];
+        const lMax = leftBranches.get(i2)!.maxScore;
+        const s2dI2Off = i2 * n;
+        const rbI2Off = rbTable !== null ? i2 * n : -1;
+
+        for (let idx3 = 0; idx3 < v3Dom.length; idx3++) {
+          const i3 = v3Dom[idx3];
+          if (i3 === v1Id || r2 >= ranks[i3]) continue;
+          let base = b2 + s2d[s2dV1Off + i3] + s2d[s2dI2Off + i3];
+          if (rbTable !== null) {
+            base += rbTable[rbI2Off + i3];
+          }
+          const ub = base + lMax + rightBranches.get(i3)!.maxScore;
+          parentPairs.push({ ub, base, i2, i3 });
+        }
+      }
+    } else {
+      for (let idx2 = 0; idx2 < v2Dom.length; idx2++) {
+        const i2 = v2Dom[idx2];
+        if (i2 === v1Id) continue;
+        const b2 = s2d[s2dV1Off + i2];
+        const lMax = leftBranches.get(i2)!.maxScore;
+        const s2dI2Off = i2 * n;
+        const rbI2Off = rbTable !== null ? i2 * n : -1;
+
+        for (let idx3 = 0; idx3 < v3Dom.length; idx3++) {
+          const i3 = v3Dom[idx3];
+          if (i3 === v1Id || i2 === i3) continue;
+          let base = b2 + s2d[s2dV1Off + i3] + s2d[s2dI2Off + i3];
+          if (rbTable !== null) {
+            base += rbTable[rbI2Off + i3];
+          }
+          const ub = base + lMax + rightBranches.get(i3)!.maxScore;
+          parentPairs.push({ ub, base, i2, i3 });
+        }
+      }
+    }
+
+    parentPairs.sort((a, b) => b.ub - a.ub);
+
+    const results = new MinHeap<SearchResult>(compareResultsAsc);
+    let minScoreInK = -1;
+    let count = 0;
+
+    for (let pIdx = 0; pIdx < parentPairs.length; pIdx++) {
+      const { ub, base, i2, i3 } = parentPairs[pIdx];
+      count++;
+      if (count % 100 === 0 && performance.now() - startTime > timeLimitMs) {
+        break;
+      }
+      if (results.size >= safeMaxResults && ub <= minScoreInK) {
+        break;
+      }
+
+      const lBr = leftBranches.get(i2)!;
+      const rBr = rightBranches.get(i3)!;
+      const l0 = lBr.get(0);
+      const r0 = rBr.get(0);
+      if (!l0 || !r0) continue;
+
+      const r2 = ranks[i2];
+      const r3 = ranks[i3];
+      let pairCount = 0;
+
+      // Exact 2D best-first heap: (-totalScore, leftIdx, rightIdx)
+      const pHeap = new TripletMinHeap();
+      pHeap.push(-(base + l0.score + r0.score), 0, 0);
+
+      while (pHeap.pop()) {
+        const totalScore = -pHeap.outKey;
+        const a = pHeap.outA;
+        const b = pHeap.outB;
+
+        if (results.size >= safeMaxResults && totalScore <= minScoreInK) {
+          break;
+        }
+
+        const la = lBr.get(a)!;
+        const rb = rBr.get(b)!;
+        const v4 = la.g1;
+        const v5 = la.g2;
+        const sLeft = la.score;
+        const v6 = rb.g1;
+        const v7 = rb.g2;
+
+        if (b === 0) {
+          const lnext = lBr.get(a + 1);
+          if (lnext !== undefined) {
+            const candS = base + lnext.score + r0.score;
+            if (results.size < safeMaxResults || candS > minScoreInK) {
+              pHeap.push(-candS, a + 1, 0);
+            }
+          }
+        }
+
+        if (!allowDuplicates && (v4 === i3 || v5 === i3)) {
+          continue;
+        }
+
+        const rnext = rBr.get(b + 1);
+        if (rnext !== undefined) {
+          const candS = base + sLeft + rnext.score;
+          if (results.size < safeMaxResults || candS > minScoreInK) {
+            pHeap.push(-candS, a, b + 1);
+          }
+        }
+
+        if (
+          !allowDuplicates &&
+          (v6 === i2 ||
+            v7 === i2 ||
+            v6 === v4 ||
+            v6 === v5 ||
+            v7 === v4 ||
+            v7 === v5)
+        ) {
+          continue;
+        }
+
+        const leftFirst =
+          r2 < r3 ||
+          (r2 === r3 &&
+            (ranks[v4] < ranks[v6] ||
+              (ranks[v4] === ranks[v6] && ranks[v5] <= ranks[v7])));
+
+        const assignment: AssignmentTuple = leftFirst
+          ? [v1, chars[i2], chars[i3], chars[v4], chars[v5], chars[v6], chars[v7]]
+          : [v1, chars[i3], chars[i2], chars[v6], chars[v7], chars[v4], chars[v5]];
+
+        let isAdded = false;
+        if (results.size < safeMaxResults) {
+          results.push({ score: totalScore, assignment });
+          isAdded = true;
+        } else if (totalScore > minScoreInK) {
+          results.replace({ score: totalScore, assignment });
+          minScoreInK = results.peek()!.score;
+          isAdded = true;
+        }
+        if (results.size >= safeMaxResults) {
+          minScoreInK = results.peek()!.score;
+        }
+        if (isAdded) {
+          pairCount++;
+          if (safeMaxPerParent !== null && pairCount >= safeMaxPerParent) {
+            break;
+          }
+        }
+      }
+    }
+
+    const finalList = results.toArray();
+    finalList.sort((a, b) => b.score - a.score);
+    return finalList;
+  }
+
+  searchPuzzlePath(options: SearchPuzzlePathOptions): SearchResult[] {
+    const fixedNodes: Partial<Record<1 | SlotNodeId, string>> = {
+      1: options.rootCharacter,
+      ...options.partialNodes,
+    };
+    return this.solveTreePuzzle({
+      fixedNodes,
+      allowDuplicates: options.allowDuplicates,
+      maxResults: options.maxResults,
+      timeLimitSec: options.timeLimitSec,
+      maxPerParent: options.maxPerParent,
+      domainNodes: options.domainNodes,
+      useRaceBonus: options.useRaceBonus,
+    });
+  }
+}
