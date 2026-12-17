@@ -13,6 +13,7 @@ import {
   type HelpPageDoc,
   type HelpPageId,
   type LocaleCode,
+  type TranslationNoticeDoc,
 } from "../i18n";
 import {
   AppController,
@@ -64,6 +65,8 @@ class ReactiveAppBridge {
   toasts = $state<ToastItem[]>([]);
   pwaNeedRefresh = $state(false);
   pwaOfflineReady = $state(false);
+  /** Session-only Danger Zone flag (Toggle 3): resets to false on page reload or when Tab 4 / non-ja is disabled. */
+  allowEditExistingCharaNames = $state(false);
 
   private nextToastId = 1;
   private updateSWFn: ((reloadPage?: boolean) => Promise<void>) | null = null;
@@ -73,6 +76,9 @@ class ReactiveAppBridge {
   constructor() {
     this.unsubscribeController = this.controller.subscribe((next) => {
       this.snap = next;
+      if (next.locale === "ja" || !next.settings.showCharaNameEditorTab) {
+        this.allowEditExistingCharaNames = false;
+      }
       this.applyThemeToDocument(next.settings.theme);
       this.syncDocumentMetadata(next.locale);
       // If already on a localized subpath (e.g. /ja/) and locale changed (e.g. via backup import), keep URL in sync
@@ -95,7 +101,37 @@ class ReactiveAppBridge {
 
   trChara(name: string): string {
     void this.snap.locale;
+    void this.snap.version;
     return this.controller.i18n.trChara(name);
+  }
+
+  getBundledCharaName(name: string): string | null {
+    void this.snap.locale;
+    return this.controller.i18n.getBundledCharaName(name);
+  }
+
+  getUserCharaOverride(name: string): string | null {
+    void this.snap.locale;
+    void this.snap.version;
+    return this.controller.i18n.getUserCharaOverride(name);
+  }
+
+  hasBundledCharaTranslation(name: string): boolean {
+    void this.snap.locale;
+    return this.controller.i18n.hasBundledCharaTranslation(name);
+  }
+
+  isCharaTranslated(name: string): boolean {
+    void this.snap.locale;
+    void this.snap.version;
+    return this.controller.i18n.isCharaTranslated(name);
+  }
+
+  setAllowEditExistingCharaNames(enabled: boolean): void {
+    this.allowEditExistingCharaNames =
+      Boolean(enabled) &&
+      this.snap.locale !== "ja" &&
+      this.snap.settings.showCharaNameEditorTab;
   }
 
   trRace(name: string): string {
@@ -126,6 +162,11 @@ class ReactiveAppBridge {
   getHelpPage(pageId: HelpPageId): HelpPageDoc {
     void this.snap.locale;
     return this.controller.i18n.getHelpPage(pageId);
+  }
+
+  getTranslationNotice(): TranslationNoticeDoc | null {
+    void this.snap.locale;
+    return this.controller.i18n.getTranslationNotice();
   }
 
   async init(): Promise<void> {

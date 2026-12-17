@@ -15,6 +15,7 @@ import localeJa from "./locales/ja.json";
 import localeKo from "./locales/ko.json";
 import localeZhCn from "./locales/zh-CN.json";
 import localeZhTw from "./locales/zh-TW.json";
+import { TRANSLATION_NOTICES } from "./translationNotice";
 import type {
   DataCategory,
   HelpLocaleBundle,
@@ -23,9 +24,12 @@ import type {
   LocaleCode,
   LocaleDataBundle,
   LocaleOverridePayload,
+  NonJaLocaleCode,
+  TranslationNoticeDoc,
 } from "./types";
 
 export * from "./codedError";
+export * from "./translationNotice";
 export * from "./types";
 
 export const DEFAULT_LOCALE: LocaleCode = "ja";
@@ -46,6 +50,17 @@ export const SUPPORTED_LOCALE_CODES: readonly LocaleCode[] = [
   "zh-CN",
   "ko",
 ];
+
+export const NON_JA_LOCALE_CODES: readonly NonJaLocaleCode[] = [
+  "en",
+  "zh-TW",
+  "zh-CN",
+  "ko",
+];
+
+export function isNonJaLocale(code: unknown): code is NonJaLocaleCode {
+  return code === "en" || code === "zh-TW" || code === "zh-CN" || code === "ko";
+}
 
 /** Canonical lowercase URL path segment for each locale (/ja/, /en/, /zh-tw/, /zh-cn/, /ko/). */
 export const LOCALE_URL_SLUGS: Readonly<Record<LocaleCode, string>> = {
@@ -265,21 +280,97 @@ export class I18nService {
     });
   }
 
+  /**
+   * Replace all user-defined character name overrides across all non-ja locales
+   * while preserving any overrides for other data categories.
+   */
+  setAllCharaOverrides(
+    overrides: Partial<Record<NonJaLocaleCode, Record<string, string>>>,
+  ): void {
+    for (const locale of NON_JA_LOCALE_CODES) {
+      const existing = this.dataOverrides.get(locale);
+      const rawMap = overrides[locale];
+      const cleaned: Record<string, string> = {};
+      if (rawMap) {
+        for (const [k, v] of Object.entries(rawMap)) {
+          if (typeof v === "string") {
+            const trimmed = v.trim();
+            if (trimmed.length > 0) {
+              cleaned[k] = trimmed;
+            }
+          }
+        }
+      }
+      const hasChara = Object.keys(cleaned).length > 0;
+      if (existing) {
+        if (hasChara) {
+          existing.chara = cleaned;
+        } else {
+          delete existing.chara;
+        }
+        if (Object.keys(existing).length === 0) {
+          this.dataOverrides.delete(locale);
+        }
+      } else if (hasChara) {
+        this.dataOverrides.set(locale, { chara: cleaned });
+      }
+    }
+  }
+
+  getBundledCharaName(name: string, locale: LocaleCode = this.locale): string | null {
+    if (!name) return null;
+    if (locale === "ja") return name;
+    const raw = LOCALE_BUNDLES[locale]?.data.chara?.[name];
+    if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      if (trimmed.length > 0) return trimmed;
+    }
+    return null;
+  }
+
+  getUserCharaOverride(name: string, locale: LocaleCode = this.locale): string | null {
+    if (!name || locale === "ja") return null;
+    const raw = this.dataOverrides.get(locale)?.chara?.[name];
+    if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      if (trimmed.length > 0) return trimmed;
+    }
+    return null;
+  }
+
+  hasBundledCharaTranslation(name: string, locale: LocaleCode = this.locale): boolean {
+    return this.getBundledCharaName(name, locale) !== null;
+  }
+
+  /**
+   * Returns true if the character has a localized display name in the target locale
+   * (either bundled in the locale file or provided via user data override).
+   * Always true for "ja".
+   */
+  isCharaTranslated(name: string, locale: LocaleCode = this.locale): boolean {
+    if (locale === "ja") return true;
+    return (
+      this.getUserCharaOverride(name, locale) !== null ||
+      this.getBundledCharaName(name, locale) !== null
+    );
+  }
+
   trData(category: DataCategory, name: string): string {
     if (!name) return name;
     const loc = this.locale;
 
     const overridden = this.dataOverrides.get(loc)?.[category]?.[name];
-    if (overridden) return overridden;
+    if (typeof overridden === "string" && overridden.length > 0) return overridden;
 
     const localized = LOCALE_BUNDLES[loc]?.data[category]?.[name];
-    if (localized) return localized;
+    if (typeof localized === "string" && localized.length > 0) return localized;
 
     return name;
   }
 
   trChara(name: string): string {
-    return this.trData("chara", name);
+    if (!name || this.locale === "ja") return name;
+    return this.getUserCharaOverride(name) ?? this.getBundledCharaName(name) ?? name;
   }
 
   trRace(name: string): string {
@@ -310,5 +401,10 @@ export class I18nService {
 
   getHelpPage(pageId: HelpPageId): HelpPageDoc {
     return HELP_BUNDLES[this.locale]?.[pageId] ?? HELP_BUNDLES.en[pageId];
+  }
+
+  getTranslationNotice(locale: LocaleCode = this.locale): TranslationNoticeDoc | null {
+    if (locale === "ja") return null;
+    return TRANSLATION_NOTICES[locale] ?? null;
   }
 }

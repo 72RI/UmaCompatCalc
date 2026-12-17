@@ -4,13 +4,16 @@ import type { SlotNodeId } from "../engine/types";
 import {
   CodedError,
   detectBrowserLocale,
+  isNonJaLocale,
   normalizeLocaleCode,
   type LocaleCode,
+  type NonJaLocaleCode,
 } from "../i18n";
 
 export const CURRENT_SCHEMA_VERSION = 1;
 export const DEFAULT_PROFILE_NAME = "未所持・除外デフォルト";
 export const MAX_PROFILE_NAME_LENGTH = 40;
+export const MAX_CUSTOM_CHARA_NAME_LENGTH = 60;
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F]/;
 const utf8EncoderForValidation = new TextEncoder();
@@ -67,6 +70,55 @@ export function sanitizeProfileName(raw: string, fallback = "Shared"): string {
   return sliced || fallback;
 }
 
+/**
+ * Validate and trim a user-supplied custom character display name.
+ * Empty strings return "" (meaning clear/remove override).
+ * Rejects control characters and names exceeding 60 characters or 255 UTF-8 bytes.
+ */
+export function validateCustomCharaName(raw: string): string {
+  const clean = raw.trim();
+  if (!clean) return "";
+  if (CONTROL_CHAR_PATTERN.test(clean)) {
+    throw new CodedError(
+      "err.chara_name.control_chars",
+      undefined,
+      "キャラクター名に制御文字は使用できません。",
+    );
+  }
+  if (countProfileNameChars(clean) > MAX_CUSTOM_CHARA_NAME_LENGTH) {
+    throw new CodedError(
+      "err.chara_name.too_long",
+      { max: MAX_CUSTOM_CHARA_NAME_LENGTH },
+      `キャラクター名は ${MAX_CUSTOM_CHARA_NAME_LENGTH} 文字以内で入力してください。`,
+    );
+  }
+  if (utf8EncoderForValidation.encode(clean).length > 255) {
+    throw new CodedError(
+      "err.chara_name.too_many_bytes",
+      undefined,
+      "キャラクター名のバイト長が上限を超えています。",
+    );
+  }
+  return clean;
+}
+
+function sanitizeCustomCharaName(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const stripped = raw.replace(/[\u0000-\u001F\u007F]/g, "").trim();
+  if (!stripped) return null;
+  const chars = Array.from(stripped);
+  let sliced =
+    chars.length > MAX_CUSTOM_CHARA_NAME_LENGTH
+      ? chars.slice(0, MAX_CUSTOM_CHARA_NAME_LENGTH).join("").trim()
+      : stripped;
+  while (sliced && utf8EncoderForValidation.encode(sliced).length > 255) {
+    const arr = Array.from(sliced);
+    arr.pop();
+    sliced = arr.join("").trim();
+  }
+  return sliced || null;
+}
+
 export type ThemeMode = "system" | "light" | "dark";
 
 export interface UserProfile {
@@ -106,6 +158,9 @@ export interface AppSettings {
   theme: ThemeMode;
   useRaceBonus: boolean;
   instantSearch: boolean;
+  showExcludeUntranslatedOption: boolean;
+  excludeUntranslated: boolean;
+  showCharaNameEditorTab: boolean;
   lastKnownSourceSha: string | null;
   lastKnownCharacters: string[];
 }
@@ -118,6 +173,8 @@ export interface UserStoreV1 {
   activeExcludeProfileId: string | null;
   /** Patch-only G1 race overrides (character -> sorted race names). */
   g1RaceOverrides: Record<string, string[]>;
+  /** Per-locale user-defined character display name overrides (ja canonical name -> custom name). */
+  charaNameOverrides: Partial<Record<NonJaLocaleCode, Record<string, string>>>;
   savedQueries: SavedSearchQuery[];
 }
 
@@ -148,6 +205,9 @@ export function createDefaultUserStore(
       theme: "system",
       useRaceBonus: false,
       instantSearch: false,
+      showExcludeUntranslatedOption: false,
+      excludeUntranslated: false,
+      showCharaNameEditorTab: false,
       lastKnownSourceSha: null,
       lastKnownCharacters: [],
     },
@@ -161,6 +221,7 @@ export function createDefaultUserStore(
     },
     activeExcludeProfileId: null,
     g1RaceOverrides: {},
+    charaNameOverrides: {},
     savedQueries: [],
   };
 }
@@ -202,6 +263,11 @@ export function normalizeUserStore(raw: unknown): UserStoreV1 {
       ? (obj.settings as Record<string, unknown>)
       : {};
 
+  const showExcludeUntranslatedOption =
+    typeof rawSettings.showExcludeUntranslatedOption === "boolean"
+      ? rawSettings.showExcludeUntranslatedOption
+      : base.settings.showExcludeUntranslatedOption;
+
   const settings: AppSettings = {
     locale: normalizeLocaleCode(rawSettings.locale) ?? base.settings.locale,
     theme: isThemeMode(rawSettings.theme) ? rawSettings.theme : base.settings.theme,
@@ -213,6 +279,16 @@ export function normalizeUserStore(raw: unknown): UserStoreV1 {
       typeof rawSettings.instantSearch === "boolean"
         ? rawSettings.instantSearch
         : base.settings.instantSearch,
+    showExcludeUntranslatedOption,
+    excludeUntranslated:
+      showExcludeUntranslatedOption &&
+      typeof rawSettings.excludeUntranslated === "boolean"
+        ? rawSettings.excludeUntranslated
+        : false,
+    showCharaNameEditorTab:
+      typeof rawSettings.showCharaNameEditorTab === "boolean"
+        ? rawSettings.showCharaNameEditorTab
+        : base.settings.showCharaNameEditorTab,
     lastKnownSourceSha:
       typeof rawSettings.lastKnownSourceSha === "string"
         ? rawSettings.lastKnownSourceSha
@@ -262,6 +338,32 @@ export function normalizeUserStore(raw: unknown): UserStoreV1 {
     }
   }
 
+  const charaNameOverrides: Partial<Record<NonJaLocaleCode, Record<string, string>>> = {};
+  if (
+    obj.charaNameOverrides &&
+    typeof obj.charaNameOverrides === "object" &&
+    !Array.isArray(obj.charaNameOverrides)
+  ) {
+    for (const [rawLoc, rawMap] of Object.entries(
+      obj.charaNameOverrides as Record<string, unknown>,
+    )) {
+      if (!isNonJaLocale(rawLoc) || !rawMap || typeof rawMap !== "object" || Array.isArray(rawMap)) {
+        continue;
+      }
+      const cleanedMap: Record<string, string> = {};
+      for (const [jpName, rawCustom] of Object.entries(rawMap as Record<string, unknown>)) {
+        const cleanJp = jpName.trim();
+        const cleanCustom = sanitizeCustomCharaName(rawCustom);
+        if (cleanJp && cleanCustom) {
+          cleanedMap[cleanJp] = cleanCustom;
+        }
+      }
+      if (Object.keys(cleanedMap).length > 0) {
+        charaNameOverrides[rawLoc] = cleanedMap;
+      }
+    }
+  }
+
   const savedQueries: SavedSearchQuery[] = [];
   if (Array.isArray(obj.savedQueries)) {
     for (const q of obj.savedQueries) {
@@ -302,6 +404,7 @@ export function normalizeUserStore(raw: unknown): UserStoreV1 {
     profiles,
     activeExcludeProfileId,
     g1RaceOverrides,
+    charaNameOverrides,
     savedQueries,
   };
 }
