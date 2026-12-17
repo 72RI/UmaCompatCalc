@@ -1,4 +1,4 @@
-/** Core domain types for the UmaSearch compatibility engine. */
+/** Core domain types for the UmaCompatCalc compatibility engine. */
 
 export type NodeId = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 export type SlotNodeId = 2 | 3 | 4 | 5 | 6 | 7;

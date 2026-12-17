@@ -1,9 +1,9 @@
 {
   "ui": {
-    "app.name": "UmaSearch",
-    "app.title": "UmaSearch PWA",
-    "app.title_g1": "UmaSearch - G1レースボーナス編集",
-    "app.title_profile": "UmaSearch - キャラクタープロファイル管理",
+    "app.name": "UmaCompatCalc",
+    "app.title": "UmaCompatCalc",
+    "app.title_g1": "UmaCompatCalc - G1レースボーナス編集",
+    "app.title_profile": "UmaCompatCalc - キャラクタープロファイル管理",
     "app.char_count_badge": "{count} キャラ ({origin})",
     "app.init_error": "初期化エラー: {message}",
     "app.origin.bundled": "同梱",
@@ -184,9 +184,9 @@
     "footer.source_code": "ソースコード (GitHub)",
     "footer.data_source": "相性データ出典:",
 
-    "seo.title": "UmaSearch — ウマ娘 継承相性・共通G1ボーナス高速探索ツール",
+    "seo.title": "UmaCompatCalc — ウマ娘 継承相性・共通G1ボーナス高速探索ツール",
     "seo.description": "育成したいウマ娘を選ぶだけで、相性値が最大になる親・祖父母の組み合わせを即座に探索。共通G1レースボーナス(+3点/勝)、除外プロファイル、共有コード、オフラインPWA対応。",
-    "seo.noscript_body": "UmaSearchはウマ娘の継承相性・共通G1レースボーナスをブラウザ上で高速探索できるオフライン対応PWAツールです。利用するにはJavaScriptを有効にしてください。",
+    "seo.noscript_body": "UmaCompatCalcはウマ娘の継承相性・共通G1レースボーナスをブラウザ上で高速探索できるオフライン対応PWAツールです。利用するにはJavaScriptを有効にしてください。",
 
     "err.profile.empty_name": "プロファイル名が空です。",
     "err.profile.control_chars": "プロファイル名に制御文字は使用できません。",
@@ -196,7 +196,7 @@
     "err.profile.not_found": "指定されたプロファイルが見つかりません。",
     "err.backup.json_parse": "JSON の解析に失敗しました: {detail}",
     "err.backup.invalid_format": "不正なバックアップファイル形式です。",
-    "err.backup.unknown_schema": "UmaSearch のバックアップまたは settings.json 形式ではありません。",
+    "err.backup.unknown_schema": "UmaCompatCalc のバックアップまたは settings.json 形式ではありません。",
     "err.share.invalid_chars": "共有コードに不正な文字または長さエラーが含まれています。",
     "err.share.invalid_encoding": "共有コードのエンコード形式が不正です。",
     "err.share.too_many_extra": "台帳未登録キャラ数が上限 ({max}) を超えています。",

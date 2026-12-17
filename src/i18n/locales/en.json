@@ -1,9 +1,9 @@
 {
   "ui": {
-    "app.name": "UmaSearch",
-    "app.title": "UmaSearch PWA",
-    "app.title_g1": "UmaSearch - G1 Race Bonus Editor",
-    "app.title_profile": "UmaSearch - Character Profile Manager",
+    "app.name": "UmaCompatCalc",
+    "app.title": "UmaCompatCalc",
+    "app.title_g1": "UmaCompatCalc - G1 Race Bonus Editor",
+    "app.title_profile": "UmaCompatCalc - Character Profile Manager",
     "app.char_count_badge": "{count} chars ({origin})",
     "app.init_error": "Initialization error: {message}",
     "app.origin.bundled": "Bundled",
@@ -172,7 +172,7 @@
     "toast.source_updated": "Updated affinity data ({count} chars).",
     "toast.persist_granted": "Browser persistent storage protection is now enabled.",
     "toast.persist_delegated": "Persistent storage permission is managed by browser settings.",
-    "toast.pwa_update_available": "A new version of UmaSearch is available.",
+    "toast.pwa_update_available": "A new version of UmaCompatCalc is available.",
     "toast.pwa_update_action": "Update & Reload",
 
     "help.modal_title": "Help & Guide",
@@ -184,9 +184,9 @@
     "footer.source_code": "Source Code (GitHub)",
     "footer.data_source": "Affinity Data:",
 
-    "seo.title": "UmaSearch — Umamusume Legacy Affinity & G1 Race Bonus Calculator",
+    "seo.title": "UmaCompatCalc — Umamusume Legacy Affinity & G1 Race Bonus Calculator",
     "seo.description": "Instantly find the highest-affinity Parent and Grandparent combinations for Umamusume: Pretty Derby. Supports shared G1 race bonuses (+3/win), custom exclusion profiles, compact share codes, and offline PWA.",
-    "seo.noscript_body": "UmaSearch is a fast, offline-ready PWA calculator for Umamusume legacy affinity and shared G1 race bonuses. Please enable JavaScript to run the app.",
+    "seo.noscript_body": "UmaCompatCalc is a fast, offline-ready PWA calculator for Umamusume legacy affinity and shared G1 race bonuses. Please enable JavaScript to run the app.",
 
     "err.profile.empty_name": "Profile name cannot be empty.",
     "err.profile.control_chars": "Control characters are not allowed in profile names.",
@@ -196,7 +196,7 @@
     "err.profile.not_found": "The specified profile was not found.",
     "err.backup.json_parse": "Failed to parse JSON: {detail}",
     "err.backup.invalid_format": "Invalid backup file format.",
-    "err.backup.unknown_schema": "Not a valid UmaSearch backup or settings.json file.",
+    "err.backup.unknown_schema": "Not a valid UmaCompatCalc backup or settings.json file.",
     "err.share.invalid_chars": "Share code contains invalid characters or length.",
     "err.share.invalid_encoding": "Share code encoding is invalid.",
     "err.share.too_many_extra": "Too many unindexed characters (max {max}).",

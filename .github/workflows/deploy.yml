@@ -1,8 +1,6 @@
-name: Build & Deploy UmaSearch PWA
+name: Build & Deploy UmaCompatCalc PWA
 
 on:
-  push:
-    branches: [pwa, main]
   workflow_dispatch:
 
 permissions:

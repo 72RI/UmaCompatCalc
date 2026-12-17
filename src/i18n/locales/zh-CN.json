@@ -1,9 +1,9 @@
 {
   "ui": {
-    "app.name": "UmaSearch",
-    "app.title": "UmaSearch PWA",
-    "app.title_g1": "UmaSearch - G1赛事加成编辑",
-    "app.title_profile": "UmaSearch - 角色配置管理",
+    "app.name": "UmaCompatCalc",
+    "app.title": "UmaCompatCalc",
+    "app.title_g1": "UmaCompatCalc - G1赛事加成编辑",
+    "app.title_profile": "UmaCompatCalc - 角色配置管理",
     "app.char_count_badge": "{count} 名角色 ({origin})",
     "app.init_error": "初始化错误: {message}",
     "app.origin.bundled": "内置",
@@ -184,9 +184,9 @@
     "footer.source_code": "源代码 (GitHub)",
     "footer.data_source": "相性数据来源:",
 
-    "seo.title": "UmaSearch — 赛马娘继承相性与共同G1赛事加成高速搜索工具",
+    "seo.title": "UmaCompatCalc — 赛马娘继承相性与共同G1赛事加成高速搜索工具",
     "seo.description": "选择想培育的角色即可实时计算最高相性值的亲代与祖代组合。支持共同G1赛事加成(+3点/胜)、自定义排除配置、短码分享与离线 PWA。",
-    "seo.noscript_body": "UmaSearch 是支持离线使用的赛马娘继承相性与共同 G1 加成高速计算 PWA 工具。请启用 JavaScript 以使用完整功能。",
+    "seo.noscript_body": "UmaCompatCalc 是支持离线使用的赛马娘继承相性与共同 G1 加成高速计算 PWA 工具。请启用 JavaScript 以使用完整功能。",
 
     "err.profile.empty_name": "配置名称不能为空。",
     "err.profile.control_chars": "配置名称不能包含控制字符。",
@@ -196,7 +196,7 @@
     "err.profile.not_found": "未找到指定的配置。",
     "err.backup.json_parse": "解析 JSON 失败: {detail}",
     "err.backup.invalid_format": "备份文件格式无效。",
-    "err.backup.unknown_schema": "不是有效的 UmaSearch 备份文件或 settings.json。",
+    "err.backup.unknown_schema": "不是有效的 UmaCompatCalc 备份文件或 settings.json。",
     "err.share.invalid_chars": "分享码包含无效字符或长度错误。",
     "err.share.invalid_encoding": "分享码的编码格式无效。",
     "err.share.too_many_extra": "未收录于台账的角色数量超出上限 ({max})。",

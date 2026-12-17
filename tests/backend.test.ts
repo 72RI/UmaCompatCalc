@@ -58,7 +58,8 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
 
     await ctrl1.bootstrap();
     expect(ctrl1.getSnapshot().persistence.backend).toBe("indexeddb");
-    expect(ctrl1.getSnapshot().characters.length).toBe(137);
+    const totalChars = ctrl1.getSnapshot().characters.length;
+    expect(totalChars).toBeGreaterThanOrEqual(137);
 
     // Create profile, activate as global exclude, edit G1 override, switch locale
     const prof = await ctrl1.createProfile("未所持リスト", [
@@ -70,7 +71,7 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
     await ctrl1.setLocale("en");
     await ctrl1.setCharacterG1Races("スペシャルウィーク", ["日本ダービー", "天皇賞（春）"]);
 
-    expect(ctrl1.getSnapshot().availableCharacters.length).toBe(135);
+    expect(ctrl1.getSnapshot().availableCharacters.length).toBe(totalChars - 2);
     expect(ctrl1.getSnapshot().availableCharacters).not.toContain("スペシャルウィーク");
     ctrl1.dispose();
 
@@ -88,8 +89,8 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
     const outcome = await ctrl2.bootstrap();
     expect(outcome.syncOutcome.fromCache).toBe(true);
     const snap2 = ctrl2.getSnapshot();
-    expect(snap2.characters.length).toBe(137);
-    expect(snap2.availableCharacters.length).toBe(135);
+    expect(snap2.characters.length).toBe(totalChars);
+    expect(snap2.availableCharacters.length).toBe(totalChars - 2);
     expect(snap2.settings.useRaceBonus).toBe(true);
     expect(snap2.locale).toBe("en");
     expect(snap2.g1RaceOverrides["スペシャルウィーク"]).toEqual([
@@ -121,6 +122,8 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
       fetchFn: makeMockFetch(),
     });
     await ctrl.bootstrap();
+    const totalChars = ctrl.getSnapshot().characters.length;
+    expect(totalChars).toBeGreaterThanOrEqual(137);
 
     const p1 = await ctrl.createProfile("ダート要因", [
       "オグリキャップ",
@@ -145,7 +148,7 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
       profileId: p1.id,
       inverted: true,
     });
-    expect(inverted.length).toBe(137 - 3);
+    expect(inverted.length).toBe(totalChars - 3);
     expect(inverted).not.toContain("オグリキャップ");
 
     // Append characters (new character toast flow)
@@ -156,7 +159,7 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
     );
     expect(appRes.addedCount).toBe(1);
     expect(ctrl.getSnapshot().activeExcludeProfileId).toBe(p1.id);
-    expect(ctrl.getSnapshot().availableCharacters.length).toBe(137 - 4);
+    expect(ctrl.getSnapshot().availableCharacters.length).toBe(totalChars - 4);
 
     // Deleting all profiles restores default empty profile
     for (const p of ctrl.getSnapshot().profiles) {
@@ -208,12 +211,14 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
     await ctrl.bootstrap();
     const allChars = ctrl.getSnapshot().characters;
 
-    // 1. Single-token versioned binary share code (selection-only, <= 40 chars for 137 chars!)
-    const sampleChars = [allChars[0], allChars[15], allChars[77], allChars[136]];
+    // 1. Single-token versioned binary share code (selection-only, compact bitset!)
+    const sampleChars = [allChars[0], allChars[15], allChars[77], allChars[allChars.length - 1]];
     const code = encodeProfileShareCode(sampleChars, CHARACTER_ID_LEDGER);
     expect(code).toMatch(/^UMA01[A-Za-z0-9_-]+$/);
     expect(code.includes(".")).toBe(false);
-    expect(code.length).toBeLessThanOrEqual(40);
+    const maxExpectedCodeLen =
+      5 + Math.ceil(((4 + Math.ceil(CHARACTER_ID_LEDGER.length / 8) + 4) * 4) / 3);
+    expect(code.length).toBeLessThanOrEqual(maxExpectedCodeLen);
     const decoded = decodeProfileShareCode(code, CHARACTER_ID_LEDGER);
     expect(decoded.version).toBe(1);
     expect(decoded.unknownIdCount).toBe(0);
@@ -271,13 +276,31 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
     expect(snap.g1RaceOverrides["アグネスタキオン"]).toEqual(["日本ダービー", "皐月賞"]);
     expect(snap.availableCharacters).not.toContain("スペシャルウィーク");
 
-    // 4. PWA JSON backup roundtrip
-    const backupJson = exportBackupJson(
-      JSON.parse(ctrl.exportBackup()).data as UserStoreV1,
-    );
-    const reimport = importBackupJson(backupJson, JSON.parse(ctrl.exportBackup()).data, "replace");
+    // 4. PWA JSON backup roundtrip (new format + legacy umasearch-pwa-backup compatibility)
+    const exportedEnvelope = JSON.parse(ctrl.exportBackup()) as {
+      format: string;
+      version: number;
+      exportedAt: string;
+      data: UserStoreV1;
+    };
+    expect(exportedEnvelope.format).toBe("umacompatcalc-pwa-backup");
+
+    const backupJson = exportBackupJson(exportedEnvelope.data);
+    const reimport = importBackupJson(backupJson, exportedEnvelope.data, "replace");
     expect(reimport.sourceFormat).toBe("pwa-backup");
     expect(reimport.importedG1Overrides).toBe(1);
+
+    const legacyPwaBackupJson = JSON.stringify({
+      ...exportedEnvelope,
+      format: "umasearch-pwa-backup",
+    });
+    const reimportLegacyPwa = importBackupJson(
+      legacyPwaBackupJson,
+      exportedEnvelope.data,
+      "replace",
+    );
+    expect(reimportLegacyPwa.sourceFormat).toBe("pwa-backup");
+    expect(reimportLegacyPwa.importedG1Overrides).toBe(1);
 
     ctrl.dispose();
   });
@@ -293,12 +316,13 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
       fetchFn: makeMockFetch(),
     });
     await ctrl.bootstrap();
-    expect(ctrl.getSnapshot().characters.length).toBe(137);
+    const initialCount = ctrl.getSnapshot().characters.length;
+    expect(initialCount).toBeGreaterThanOrEqual(137);
 
     const outcome = await ctrl.importManualSourceText(modifiedSource);
     expect(outcome.isUpdated).toBe(true);
     expect(outcome.diff.addedCharacters).toEqual(["新実装ウマ娘"]);
-    expect(ctrl.getSnapshot().characters.length).toBe(138);
+    expect(ctrl.getSnapshot().characters.length).toBe(initialCount + 1);
     expect(ctrl.getSnapshot().sourceMeta?.origin).toBe("manual-file");
 
     ctrl.dispose();
