@@ -378,6 +378,20 @@
             <input type="checkbox" bind:checked={allowDuplicates} class="accent-cyan-600" />
             <span>{appBridge.tr("search.allow_dup")}</span>
           </label>
+          {#if appBridge.snap.locale !== "ja" && appBridge.snap.settings.showExcludeUntranslatedOption}
+            <label class="flex cursor-pointer items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={appBridge.snap.settings.excludeUntranslated}
+                onchange={(e) =>
+                  appBridge.controller.setExcludeUntranslated(
+                    e.currentTarget.checked,
+                  )}
+                class="accent-cyan-600"
+              />
+              <span>{appBridge.tr("search.exclude_untranslated")}</span>
+            </label>
+          {/if}
         </div>
 
         <div class="flex flex-wrap items-center gap-3 text-xs">

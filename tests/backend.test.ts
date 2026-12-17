@@ -12,6 +12,7 @@ import { EngineClient } from "../src/engine";
 import { I18nService } from "../src/i18n";
 import {
   AppController,
+  MAX_CUSTOM_CHARA_NAME_LENGTH,
   MAX_PROFILE_NAME_LENGTH,
   StorageAdapter,
   decodeProfileShareCode,
@@ -603,5 +604,130 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
     await ctrl3.bootstrap({ urlLocale: null });
     expect(ctrl3.getSnapshot().locale).toBe("ja");
     ctrl3.dispose();
+  });
+
+  it("manages per-locale custom character names, untranslated exclusion union, toggle guards, and persistence", async () => {
+    const dbName = `test-chara-i18n-${Date.now()}-${Math.random()}`;
+    const ctrl = new AppController({
+      storage: new StorageAdapter(dbName),
+      engine: new EngineClient(false),
+      fetchFn: makeMockFetch(),
+    });
+    await ctrl.bootstrap();
+    await ctrl.setLocale("en");
+
+    // 1. Source.kt-only visibility: characters only in locale JSON never appear in controller roster
+    const allChars = ctrl.getSnapshot().characters;
+    expect(allChars).not.toContain("ブラストワンピース");
+    expect(allChars).not.toContain("サムソンビッグ");
+    expect(allChars).toContain("デアリングタクト");
+
+    // 2. Hidden options default OFF; excludeUntranslated cannot activate while its option toggle is OFF
+    expect(ctrl.getSnapshot().settings.showExcludeUntranslatedOption).toBe(false);
+    expect(ctrl.getSnapshot().settings.excludeUntranslated).toBe(false);
+    expect(ctrl.getSnapshot().settings.showCharaNameEditorTab).toBe(false);
+    await ctrl.setExcludeUntranslated(true);
+    expect(ctrl.getSnapshot().settings.excludeUntranslated).toBe(false);
+    expect(ctrl.getSnapshot().availableCharacters.length).toBe(allChars.length);
+
+    // 3. Enable Toggle 1 + excludeUntranslated in en -> excludes bundled-null chars
+    const enBundledCount = allChars.filter((c) => ctrl.i18n.hasBundledCharaTranslation(c, "en")).length;
+    await ctrl.setShowExcludeUntranslatedOption(true);
+    await ctrl.setExcludeUntranslated(true);
+    expect(ctrl.getSnapshot().availableCharacters.length).toBe(enBundledCount);
+    expect(ctrl.getSnapshot().availableCharacters).not.toContain("デアリングタクト");
+
+    // Search results must also exclude untranslated characters
+    const searchEn = await ctrl.search({
+      rootCharacter: "スペシャルウィーク",
+      allowDuplicates: false,
+      maxResults: 5,
+      maxPerParent: 1,
+      useRaceBonus: false,
+    });
+    expect(searchEn.results.length).toBe(5);
+    for (const r of searchEn.results) {
+      for (const member of r.assignment) {
+        expect(ctrl.i18n.isCharaTranslated(member, "en")).toBe(true);
+      }
+    }
+
+    // 4. Union with global exclusion profile
+    const exclProf = await ctrl.createProfile("EN Exclude", ["スペシャルウィーク"]);
+    await ctrl.setActiveExcludeProfile(exclProf.id);
+    expect(ctrl.getSnapshot().availableCharacters.length).toBe(enBundledCount - 1);
+    expect(ctrl.getSnapshot().availableCharacters).not.toContain("スペシャルウィーク");
+
+    // 5. User edits a null character -> treated as translated and immediately included in availableCharacters
+    const editRes = await ctrl.setCharaNameOverride("en", "デアリングタクト", "Daring Tact");
+    expect(editRes).toEqual({ isOverridden: true, savedName: "Daring Tact" });
+    expect(ctrl.i18n.trChara("デアリングタクト")).toBe("Daring Tact");
+    expect(ctrl.i18n.isCharaTranslated("デアリングタクト", "en")).toBe(true);
+    expect(ctrl.getSnapshot().availableCharacters).toContain("デアリングタクト");
+    expect(ctrl.getSnapshot().availableCharacters.length).toBe(enBundledCount);
+
+    // 6. Danger Zone override on existing character & clean removal when matching bundled official name
+    await ctrl.setCharaNameOverride("en", "オグリキャップ", "Oguri Custom");
+    expect(ctrl.i18n.trChara("オグリキャップ")).toBe("Oguri Custom");
+    const cleanMatch = await ctrl.setCharaNameOverride("en", "オグリキャップ", "Oguri Cap");
+    expect(cleanMatch).toEqual({ isOverridden: false, savedName: null });
+    expect(ctrl.getSnapshot().charaNameOverrides.en?.["オグリキャップ"]).toBeUndefined();
+
+    // Validation rejects control chars and >60 chars
+    await expect(ctrl.setCharaNameOverride("en", "フリオーソ", "Bad\nName")).rejects.toThrow(/制御文字/);
+    await expect(
+      ctrl.setCharaNameOverride("en", "フリオーソ", "a".repeat(MAX_CUSTOM_CHARA_NAME_LENGTH + 1)),
+    ).rejects.toThrow(/60 文字以内/);
+
+    // 7. Switching locales dynamically re-syncs availableCharacters
+    const koBundledCount = allChars.filter((c) => ctrl.i18n.hasBundledCharaTranslation(c, "ko")).length;
+    await ctrl.setLocale("ko");
+    expect(ctrl.getSnapshot().availableCharacters.length).toBe(koBundledCount - 1);
+
+    await ctrl.setLocale("ja");
+    expect(ctrl.getSnapshot().availableCharacters.length).toBe(allChars.length - 1);
+
+    await ctrl.setLocale("en");
+    expect(ctrl.getSnapshot().availableCharacters.length).toBe(enBundledCount);
+
+    // 8. Cold restart from IndexedDB preserves custom names, toggles, and active engine exclusions
+    await ctrl.setShowCharaNameEditorTab(true);
+    const exportedJson = ctrl.exportBackup();
+    ctrl.dispose();
+
+    const ctrl2 = new AppController({
+      storage: new StorageAdapter(dbName),
+      engine: new EngineClient(false),
+      fetchFn: makeMockFetch(),
+    });
+    await ctrl2.bootstrap();
+    expect(ctrl2.getSnapshot().locale).toBe("en");
+    expect(ctrl2.getSnapshot().settings.showExcludeUntranslatedOption).toBe(true);
+    expect(ctrl2.getSnapshot().settings.excludeUntranslated).toBe(true);
+    expect(ctrl2.getSnapshot().settings.showCharaNameEditorTab).toBe(true);
+    expect(ctrl2.i18n.trChara("デアリングタクト")).toBe("Daring Tact");
+    expect(ctrl2.getSnapshot().availableCharacters.length).toBe(enBundledCount);
+    expect(ctrl2.getSnapshot().availableCharacters).toContain("デアリングタクト");
+    expect(ctrl2.getSnapshot().availableCharacters).not.toContain("フリオーソ");
+
+    // 9. Disabling Toggle 1 automatically turns off excludeUntranslated (prevents ghost exclusions)
+    await ctrl2.setShowExcludeUntranslatedOption(false);
+    expect(ctrl2.getSnapshot().settings.excludeUntranslated).toBe(false);
+    expect(ctrl2.getSnapshot().availableCharacters.length).toBe(allChars.length - 1);
+    // Custom character name remains preserved even when toggles are hidden
+    expect(ctrl2.i18n.trChara("デアリングタクト")).toBe("Daring Tact");
+
+    // 10. Backup import roundtrip restores charaNameOverrides and settings
+    const resetCount = await ctrl2.resetLocaleCharaNameOverrides("en");
+    expect(resetCount).toBe(1);
+    expect(ctrl2.i18n.trChara("デアリングタクト")).toBe("デアリングタクト");
+
+    await ctrl2.importBackup(exportedJson, "merge");
+    expect(ctrl2.i18n.trChara("デアリングタクト")).toBe("Daring Tact");
+    expect(ctrl2.getSnapshot().settings.showExcludeUntranslatedOption).toBe(true);
+    expect(ctrl2.getSnapshot().settings.excludeUntranslated).toBe(true);
+    expect(ctrl2.getSnapshot().availableCharacters.length).toBe(enBundledCount);
+
+    ctrl2.dispose();
   });
 });

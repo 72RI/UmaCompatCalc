@@ -13,7 +13,12 @@ import type {
   SearchPuzzlePathOptions,
   SourceDiff,
 } from "../engine/types";
-import { CodedError, I18nService, type LocaleCode } from "../i18n";
+import {
+  CodedError,
+  I18nService,
+  type LocaleCode,
+  type NonJaLocaleCode,
+} from "../i18n";
 import { SourceSyncService, type FetchLike, type SyncOutcome } from "../sync/sourceSync";
 import { StorageAdapter, type PersistenceStatus } from "./db";
 import { G1RaceService, type PeriodConflict, type RegistrationProgress } from "./g1Service";
@@ -31,6 +36,7 @@ import {
   createDefaultUserStore,
   createId,
   MAX_PROFILE_NAME_LENGTH,
+  validateCustomCharaName,
   type AppSettings,
   type SavedSearchQuery,
   type SlotDomainSpec,
@@ -57,6 +63,7 @@ export interface AppSnapshot {
   activeExcludeProfileId: string | null;
   g1RaceOverrides: Record<string, string[]>;
   effectiveG1Races: G1RaceMap;
+  charaNameOverrides: Partial<Record<NonJaLocaleCode, Record<string, string>>>;
   savedQueries: SavedSearchQuery[];
   locale: LocaleCode;
   version: number;
@@ -138,6 +145,12 @@ export class AppController {
         Object.entries(this.store.g1RaceOverrides).map(([k, v]) => [k, v.slice()]),
       ),
       effectiveG1Races: this.g1Service.getEffectiveRaceMap(),
+      charaNameOverrides: Object.fromEntries(
+        Object.entries(this.store.charaNameOverrides).map(([loc, map]) => [
+          loc,
+          map ? { ...map } : {},
+        ]),
+      ) as Partial<Record<NonJaLocaleCode, Record<string, string>>>,
       savedQueries: this.store.savedQueries.slice(),
       locale: this.i18n.getLocale(),
       version: this.snapshotVersion,
@@ -161,6 +174,7 @@ export class AppController {
     this.persistence = await this.storage.init();
     this.store = await this.storage.loadUserStore();
     this.i18n.setLocale(options.urlLocale ?? this.store.settings.locale);
+    this.i18n.setAllCharaOverrides(this.store.charaNameOverrides);
 
     const syncOutcome = await this.syncService.loadInitialSource();
     this.currentSourceContent = syncOutcome.record.content;
@@ -175,7 +189,11 @@ export class AppController {
     });
 
     this.characters = initRes.characters;
-    this.syncAvailableCharactersLocal();
+    if (this.isExcludeUntranslatedActive()) {
+      await this.syncExcludedToEngine();
+    } else {
+      this.syncAvailableCharactersLocal();
+    }
     this.sourceMeta = {
       sha: syncOutcome.record.sha,
       updatedAt: syncOutcome.record.updatedAt,
@@ -205,22 +223,44 @@ export class AppController {
     return { syncOutcome, newCharactersSinceLastVisit };
   }
 
-  private syncAvailableCharactersLocal(): void {
+  private isExcludeUntranslatedActive(): boolean {
+    return (
+      this.i18n.getLocale() !== "ja" &&
+      this.store.settings.showExcludeUntranslatedOption &&
+      this.store.settings.excludeUntranslated
+    );
+  }
+
+  private computeEffectiveExcluded(): { excluded: string[]; profileName: string | null } {
     const active = this.profileService.getActiveExcludeProfile();
-    if (!active || active.characters.length === 0) {
+    const excludedSet = new Set<string>(active ? active.characters : []);
+    if (this.isExcludeUntranslatedActive()) {
+      const loc = this.i18n.getLocale();
+      for (const c of this.characters) {
+        if (!this.i18n.isCharaTranslated(c, loc)) {
+          excludedSet.add(c);
+        }
+      }
+    }
+    return {
+      excluded: Array.from(excludedSet),
+      profileName: active ? active.name : null,
+    };
+  }
+
+  private syncAvailableCharactersLocal(): void {
+    const { excluded } = this.computeEffectiveExcluded();
+    if (excluded.length === 0) {
       this.availableCharacters = this.characters.slice();
       return;
     }
-    const excludedSet = new Set(active.characters);
+    const excludedSet = new Set(excluded);
     this.availableCharacters = this.characters.filter((c) => !excludedSet.has(c));
   }
 
   private async syncExcludedToEngine(): Promise<void> {
-    const active = this.profileService.getActiveExcludeProfile();
-    this.availableCharacters = await this.engine.setExcluded(
-      active ? active.characters : [],
-      active ? active.name : null,
-    );
+    const { excluded, profileName } = this.computeEffectiveExcluded();
+    this.availableCharacters = await this.engine.setExcluded(excluded, profileName);
   }
 
   // ==========================================================================
@@ -285,6 +325,7 @@ export class AppController {
   async setLocale(locale: LocaleCode): Promise<void> {
     const resolved = this.i18n.setLocale(locale);
     this.store.settings.locale = resolved;
+    await this.syncExcludedToEngine();
     await this.persistAndEmit();
   }
 
@@ -302,6 +343,95 @@ export class AppController {
   async setInstantSearch(enabled: boolean): Promise<void> {
     this.store.settings.instantSearch = enabled;
     await this.persistAndEmit();
+  }
+
+  async setShowExcludeUntranslatedOption(enabled: boolean): Promise<void> {
+    const next = Boolean(enabled);
+    this.store.settings.showExcludeUntranslatedOption = next;
+    if (!next && this.store.settings.excludeUntranslated) {
+      this.store.settings.excludeUntranslated = false;
+      await this.syncExcludedToEngine();
+    }
+    await this.persistAndEmit();
+  }
+
+  async setExcludeUntranslated(enabled: boolean): Promise<void> {
+    this.store.settings.excludeUntranslated =
+      Boolean(enabled) && this.store.settings.showExcludeUntranslatedOption;
+    await this.syncExcludedToEngine();
+    await this.persistAndEmit();
+  }
+
+  async setShowCharaNameEditorTab(enabled: boolean): Promise<void> {
+    this.store.settings.showCharaNameEditorTab = Boolean(enabled);
+    await this.persistAndEmit();
+  }
+
+  // ==========================================================================
+  // Per-locale User Character Name Overrides
+  // ==========================================================================
+
+  async setCharaNameOverride(
+    locale: NonJaLocaleCode,
+    jpName: string,
+    rawCustomName: string | null,
+  ): Promise<{ isOverridden: boolean; savedName: string | null }> {
+    const cleanJp = jpName.trim();
+    if (!cleanJp) {
+      return { isOverridden: false, savedName: null };
+    }
+    const cleanCustom = rawCustomName === null ? "" : validateCustomCharaName(rawCustomName);
+    const bundled = this.i18n.getBundledCharaName(cleanJp, locale);
+    const currentMap = { ...(this.store.charaNameOverrides[locale] ?? {}) };
+
+    let isOverridden = false;
+    let savedName: string | null = null;
+    if (!cleanCustom || (bundled !== null && cleanCustom === bundled)) {
+      delete currentMap[cleanJp];
+    } else {
+      currentMap[cleanJp] = cleanCustom;
+      isOverridden = true;
+      savedName = cleanCustom;
+    }
+
+    if (Object.keys(currentMap).length > 0) {
+      this.store.charaNameOverrides[locale] = currentMap;
+    } else {
+      delete this.store.charaNameOverrides[locale];
+    }
+
+    this.i18n.setAllCharaOverrides(this.store.charaNameOverrides);
+    if (this.i18n.getLocale() === locale && this.isExcludeUntranslatedActive()) {
+      await this.syncExcludedToEngine();
+    }
+    await this.persistAndEmit();
+    return { isOverridden, savedName };
+  }
+
+  async resetCharaNameOverride(
+    locale: NonJaLocaleCode,
+    jpName: string,
+  ): Promise<boolean> {
+    const cleanJp = jpName.trim();
+    if (!cleanJp || !this.store.charaNameOverrides[locale]?.[cleanJp]) {
+      return false;
+    }
+    await this.setCharaNameOverride(locale, cleanJp, null);
+    return true;
+  }
+
+  async resetLocaleCharaNameOverrides(locale: NonJaLocaleCode): Promise<number> {
+    const existing = this.store.charaNameOverrides[locale];
+    const count = existing ? Object.keys(existing).length : 0;
+    if (count === 0) return 0;
+
+    delete this.store.charaNameOverrides[locale];
+    this.i18n.setAllCharaOverrides(this.store.charaNameOverrides);
+    if (this.i18n.getLocale() === locale && this.isExcludeUntranslatedActive()) {
+      await this.syncExcludedToEngine();
+    }
+    await this.persistAndEmit();
+    return count;
   }
 
   async requestPersistentStorage(): Promise<boolean | null> {
@@ -481,6 +611,7 @@ export class AppController {
     const result = importBackupJson(jsonText, this.store, mode, DEFAULT_G1_RACES);
     this.store = result.store;
     this.i18n.setLocale(this.store.settings.locale);
+    this.i18n.setAllCharaOverrides(this.store.charaNameOverrides);
     await this.engine.setUseRaceBonus(this.store.settings.useRaceBonus);
     await this.engine.setRaceMap(this.g1Service.getEffectiveRaceMap());
     await this.syncExcludedToEngine();

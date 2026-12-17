@@ -6,13 +6,14 @@
     DATA_SOURCE_REPO_NAME,
     DATA_SOURCE_REPO_URL,
   } from "./config/links";
-  import type { HelpPageId } from "./i18n";
+  import type { HelpModalTabId, HelpPageId } from "./i18n";
   import { appBridge } from "./lib/appState.svelte";
   import {
     decodeSearchStateFromHash,
     extractProfileShareCodeFromHash,
     type ShareableSearchState,
   } from "./store";
+  import CharaNameEditorView from "./ui/CharaNameEditorView.svelte";
   import G1EditorView from "./ui/G1EditorView.svelte";
   import HelpModal from "./ui/HelpModal.svelte";
   import ProfileView from "./ui/ProfileView.svelte";
@@ -20,10 +21,44 @@
   import SettingsBar from "./ui/SettingsBar.svelte";
   import ToastHost from "./ui/ToastHost.svelte";
 
-  let activePage = $state<HelpPageId>("search");
+  type ActivePageId = HelpPageId | "charaNames";
+
+  let activePage = $state<ActivePageId>("search");
   let showHelp = $state(false);
+  let helpTab = $state<HelpModalTabId | null>(null);
   let bootError = $state<string | null>(null);
   let initialQuery = $state<ShareableSearchState | null>(null);
+
+  const showCharaEditorTab = $derived(
+    appBridge.snap.locale !== "ja" &&
+      appBridge.snap.settings.showCharaNameEditorTab,
+  );
+
+  $effect(() => {
+    if (!showCharaEditorTab && activePage === "charaNames") {
+      activePage = "search";
+    }
+  });
+
+  $effect(() => {
+    if (appBridge.snap.locale === "ja" && helpTab === "translation") {
+      helpTab = "search";
+    }
+  });
+
+  function openHelp(): void {
+    if (helpTab === null) {
+      helpTab =
+        activePage === "charaNames"
+          ? appBridge.snap.locale === "ja"
+            ? "search"
+            : "translation"
+          : activePage;
+    } else if (helpTab === "translation" && appBridge.snap.locale === "ja") {
+      helpTab = "search";
+    }
+    showHelp = true;
+  }
 
   onMount(() => {
     void (async () => {
@@ -109,11 +144,20 @@
         >
           {appBridge.tr("menu.show_g1_editor")}
         </button>
+        {#if showCharaEditorTab}
+          <button
+            type="button"
+            class={`rounded-md px-3 py-1.5 ${activePage === "charaNames" ? "bg-white text-cyan-700 shadow-sm dark:bg-slate-900 dark:text-cyan-400" : "opacity-75 hover:opacity-100"}`}
+            onclick={() => (activePage = "charaNames")}
+          >
+            {appBridge.tr("menu.show_chara_name_editor")}
+          </button>
+        {/if}
       </nav>
       <button
         type="button"
         class="rounded-lg border border-cyan-600/50 bg-cyan-50 px-3 py-1.5 text-xs font-semibold text-cyan-800 hover:bg-cyan-100 dark:bg-cyan-950/50 dark:text-cyan-300 dark:hover:bg-cyan-900/60"
-        onclick={() => (showHelp = true)}
+        onclick={openHelp}
       >
         ? {appBridge.tr("menu.help")}
       </button>
@@ -135,8 +179,10 @@
         <SearchView {initialQuery} />
       {:else if activePage === "profiles"}
         <ProfileView />
-      {:else}
+      {:else if activePage === "g1"}
         <G1EditorView />
+      {:else}
+        <CharaNameEditorView />
       {/if}
     </main>
   {/if}
@@ -168,5 +214,9 @@
 <ToastHost />
 
 {#if showHelp}
-  <HelpModal initialPage={activePage} onClose={() => (showHelp = false)} />
+  <HelpModal
+    activeTab={helpTab ?? "search"}
+    onTabChange={(tab) => (helpTab = tab)}
+    onClose={() => (showHelp = false)}
+  />
 {/if}

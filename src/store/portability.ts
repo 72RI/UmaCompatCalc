@@ -7,7 +7,7 @@
 import { CHARACTER_ID_LEDGER, DEFAULT_G1_RACES } from "../data";
 import { compareCodePoint } from "../engine/bitset";
 import type { G1RaceMap, SlotNodeId } from "../engine/types";
-import { CodedError, normalizeLocaleCode } from "../i18n";
+import { CodedError, normalizeLocaleCode, type NonJaLocaleCode } from "../i18n";
 import {
   createId,
   CURRENT_SCHEMA_VERSION,
@@ -319,12 +319,31 @@ export function importBackupJson(
       importedG1Overrides++;
     }
 
+    for (const [loc, map] of Object.entries(incoming.charaNameOverrides)) {
+      if (!map) continue;
+      const locKey = loc as NonJaLocaleCode;
+      const nextMap: Record<string, string> = {
+        ...(merged.charaNameOverrides[locKey] ?? {}),
+      };
+      for (const [jpName, customName] of Object.entries(map)) {
+        nextMap[jpName] = customName;
+      }
+      if (Object.keys(nextMap).length > 0) {
+        merged.charaNameOverrides[locKey] = nextMap;
+      }
+    }
+
     merged.settings = {
       ...merged.settings,
       locale: incoming.settings.locale,
       theme: incoming.settings.theme,
       useRaceBonus: incoming.settings.useRaceBonus,
       instantSearch: incoming.settings.instantSearch,
+      showExcludeUntranslatedOption: incoming.settings.showExcludeUntranslatedOption,
+      excludeUntranslated:
+        incoming.settings.showExcludeUntranslatedOption &&
+        incoming.settings.excludeUntranslated,
+      showCharaNameEditorTab: incoming.settings.showCharaNameEditorTab,
     };
     merged.updatedAt = new Date().toISOString();
 

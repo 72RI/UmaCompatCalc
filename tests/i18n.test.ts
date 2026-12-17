@@ -9,8 +9,10 @@ import {
   I18nService,
   LOCALE_BUNDLES,
   LOCALE_HTML_LANG,
+  NON_JA_LOCALE_CODES,
   normalizeLocaleCode,
   SUPPORTED_LOCALE_CODES,
+  TRANSLATION_NOTICES,
   type HelpPageId,
 } from "../src/i18n";
 import {
@@ -180,5 +182,76 @@ describe("5-Language i18n, Help Docs, Browser Detection, and CodedError", () => 
       "zh-CN": "zh-Hans",
       ko: "ko",
     });
+  });
+
+  it("provides 5-point translation disclaimers strictly for non-ja locales", () => {
+    const jaI18n = new I18nService("ja");
+    expect(jaI18n.getTranslationNotice()).toBeNull();
+
+    for (const loc of NON_JA_LOCALE_CODES) {
+      const notice = TRANSLATION_NOTICES[loc];
+      expect(notice.title.trim().length, `${loc} notice title`).toBeGreaterThan(0);
+      expect(notice.items.length, `${loc} notice items`).toBe(5);
+      for (const item of notice.items) {
+        expect(item.trim().length, `${loc} notice item`).toBeGreaterThan(0);
+      }
+      const svc = new I18nService(loc);
+      expect(svc.getTranslationNotice()).toEqual(notice);
+    }
+  });
+
+  it("resolves official character names, falls back null entries to ja, and prioritizes user overrides", () => {
+    const i18n = new I18nService("en");
+    // Translated in en
+    expect(i18n.trChara("スペシャルウィーク")).toBe("Special Week");
+    expect(i18n.hasBundledCharaTranslation("スペシャルウィーク")).toBe(true);
+    expect(i18n.isCharaTranslated("スペシャルウィーク")).toBe(true);
+
+    // Explicit null in en -> falls back to ja
+    expect(i18n.trChara("デアリングタクト")).toBe("デアリングタクト");
+    expect(i18n.hasBundledCharaTranslation("デアリングタクト")).toBe(false);
+    expect(i18n.isCharaTranslated("デアリングタクト")).toBe(false);
+
+    // Future unknown character not in locale JSON -> falls back to ja
+    expect(i18n.trChara("未登録テストウマ娘")).toBe("未登録テストウマ娘");
+    expect(i18n.isCharaTranslated("未登録テストウマ娘")).toBe(false);
+
+    // ko / zh-TW / zh-CN spot checks
+    i18n.setLocale("ko");
+    expect(i18n.trChara("デアリングタクト")).toBe("데어링 택트");
+    expect(i18n.trChara("ビリーヴ")).toBe("ビリーヴ");
+    expect(i18n.isCharaTranslated("ビリーヴ")).toBe(false);
+
+    i18n.setLocale("zh-TW");
+    expect(i18n.trChara("トウカイテイオー")).toBe("東海帝皇");
+    expect(i18n.trChara("ビリーヴ")).toBe("信念");
+    expect(i18n.trChara("フサイチパンドラ")).toBe("フサイチパンドラ");
+
+    i18n.setLocale("zh-CN");
+    expect(i18n.trChara("トウカイテイオー")).toBe("东海帝王");
+    expect(i18n.trChara("デアリングタクト")).toBe("デアリングタクト");
+
+    // User overrides apply per-locale: null entry becomes translated, existing can be overridden
+    i18n.setAllCharaOverrides({
+      en: {
+        デアリングタクト: "Daring Tact",
+        スペシャルウィーク: "Spec",
+      },
+    });
+    i18n.setLocale("en");
+    expect(i18n.trChara("デアリングタクト")).toBe("Daring Tact");
+    expect(i18n.hasBundledCharaTranslation("デアリングタクト")).toBe(false);
+    expect(i18n.isCharaTranslated("デアリングタクト")).toBe(true);
+    expect(i18n.trChara("スペシャルウィーク")).toBe("Spec");
+    expect(i18n.hasBundledCharaTranslation("スペシャルウィーク")).toBe(true);
+
+    // Overrides do not leak into other locales or ja
+    i18n.setLocale("zh-CN");
+    expect(i18n.trChara("デアリングタクト")).toBe("デアリングタクト");
+    expect(i18n.isCharaTranslated("デアリングタクト")).toBe(false);
+
+    i18n.setLocale("ja");
+    expect(i18n.trChara("スペシャルウィーク")).toBe("スペシャルウィーク");
+    expect(i18n.isCharaTranslated("デアリングタクト")).toBe(true);
   });
 });

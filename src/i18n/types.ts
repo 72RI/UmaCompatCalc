@@ -2,11 +2,19 @@
 
 export type LocaleCode = "ja" | "en" | "zh-TW" | "zh-CN" | "ko";
 
+export type NonJaLocaleCode = Exclude<LocaleCode, "ja">;
+
 export type DataCategory = "chara" | "race" | "grade" | "period" | "kana_row";
 
 export interface LocaleDataBundle {
   ui: Record<string, string>;
-  data: Partial<Record<DataCategory, Record<string, string>>>;
+  data: {
+    chara?: Record<string, string | null>;
+    race?: Record<string, string | null>;
+    grade?: Record<string, string>;
+    period?: Record<string, string>;
+    kana_row?: Record<string, string>;
+  };
 }
 
 export interface LocaleOverridePayload {
@@ -19,6 +27,13 @@ export interface LocaleOverridePayload {
 }
 
 export type HelpPageId = "search" | "profiles" | "g1";
+
+export type HelpModalTabId = HelpPageId | "translation";
+
+export interface TranslationNoticeDoc {
+  title: string;
+  items: readonly string[];
+}
 
 export interface HelpGuideItem {
   label: string;
