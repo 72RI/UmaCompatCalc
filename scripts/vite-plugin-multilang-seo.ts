@@ -4,7 +4,7 @@
  *
  * Works seamlessly across:
  * - Cloudflare Pages (*.pages.dev or custom subdomain: VITE_BASE_PATH="/")
- * - GitHub Pages (VITE_BASE_PATH="/umasearch/")
+ * - GitHub Pages (VITE_BASE_PATH="/UmaCompatCalc/")
  */
 
 import { readFileSync } from "node:fs";
@@ -83,7 +83,7 @@ function normalizeBasePath(base: string): string {
 
 function normalizeSiteOrigin(raw?: string): string {
   const candidate = (raw || "").trim();
-  if (!candidate) return "https://umasearch.pages.dev";
+  if (!candidate) return "https://umacompatcalc.pages.dev";
   return candidate.replace(/\/+$/, "");
 }
 
@@ -94,7 +94,7 @@ function loadLocaleSeoText(
   const filePath = resolve(rootDir, `src/i18n/locales/${code}.json`);
   const parsed = JSON.parse(readFileSync(filePath, "utf-8")) as LocaleUiFile;
   return {
-    title: parsed.ui["seo.title"] || "UmaSearch",
+    title: parsed.ui["seo.title"] || "UmaCompatCalc",
     description: parsed.ui["seo.description"] || "",
     noscriptBody: parsed.ui["seo.noscript_body"] || "",
   };
@@ -148,7 +148,7 @@ function buildHeadTags(
     `    <link rel="canonical" href="${escapeHtml(canonicalUrl)}" />`,
     alternateLinks,
     `    <meta property="og:type" content="website" />`,
-    `    <meta property="og:site_name" content="UmaSearch" />`,
+    `    <meta property="og:site_name" content="UmaCompatCalc" />`,
     `    <meta property="og:title" content="${escapeHtml(seo.title)}" />`,
     `    <meta property="og:description" content="${escapeHtml(seo.description)}" />`,
     `    <meta property="og:url" content="${escapeHtml(canonicalUrl)}" />`,
@@ -292,7 +292,7 @@ export function multilangSeoPlugin(
   const enSpec = SEO_LOCALE_SPECS.find((s) => s.code === "en")!;
 
   return {
-    name: "umasearch-multilang-seo",
+    name: "umacompatcalc-multilang-seo",
     enforce: "post",
 
     configResolved(resolved) {

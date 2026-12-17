@@ -27,8 +27,8 @@ export default defineConfig({
         "data/version.json",
       ],
       manifest: {
-        name: "UmaSearch - ウマ娘 継承相性探索",
-        short_name: "UmaSearch",
+        name: "UmaCompatCalc - ウマ娘 継承相性探索",
+        short_name: "UmaCompatCalc",
         description: "ウマ娘 継承ツリーの厳密最良優先・高速相性探索 PWA",
         theme_color: "#00838f",
         background_color: "#0f172a",
@@ -66,7 +66,7 @@ export default defineConfig({
             urlPattern: /\/data\/(version\.json|source\.kt)$/,
             handler: "StaleWhileRevalidate",
             options: {
-              cacheName: "umasearch-data",
+              cacheName: "umacompatcalc-data",
               expiration: {
                 maxEntries: 10,
                 maxAgeSeconds: 60 * 60 * 24 * 30,

@@ -1,4 +1,4 @@
-/** Versioned persistence schema for UmaSearch PWA user data. */
+/** Versioned persistence schema for UmaCompatCalc PWA user data. */
 
 import type { SlotNodeId } from "../engine/types";
 import {

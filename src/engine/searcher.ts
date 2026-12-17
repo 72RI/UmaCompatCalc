@@ -1,5 +1,5 @@
 /**
- * UmaSearch Compatibility Calculation & Exact Best-First Tree Puzzle Search Engine.
+ * UmaCompatCalc Compatibility Calculation & Exact Best-First Tree Puzzle Search Engine.
  * Faithful, high-speed TypeScript port of Python 3.15 core/searcher.py.
  */
 

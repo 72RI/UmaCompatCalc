@@ -44,13 +44,20 @@ interface GoldenFixture {
   allTop1W2: Record<string, number>;
 }
 
-const sourceKt = readFileSync(resolve(process.cwd(), "public/data/source.kt"), "utf-8");
+const goldenSourceKt = readFileSync(
+  resolve(process.cwd(), "tests/fixtures/source-golden.kt"),
+  "utf-8",
+);
+const liveSourceKt = readFileSync(
+  resolve(process.cwd(), "public/data/source.kt"),
+  "utf-8",
+);
 const golden: GoldenFixture = JSON.parse(
   readFileSync(resolve(process.cwd(), "tests/fixtures/golden.json"), "utf-8"),
 );
 
 describe("CompatibilitySearcher - Python 3.15 Golden Parity", () => {
-  const searcher = new CompatibilitySearcher(sourceKt, DEFAULT_G1_RACES);
+  const searcher = new CompatibilitySearcher(goldenSourceKt, DEFAULT_G1_RACES);
 
   it("parses Source.kt with identical character and element counts", () => {
     expect(searcher.characters.length).toBe(golden.characterCount);
@@ -192,7 +199,7 @@ describe("CompatibilitySearcher - Python 3.15 Golden Parity", () => {
   });
 
   it("validates normalized W2 top-1 for ALL 137 characters and benchmarks speed", () => {
-    const fresh = new CompatibilitySearcher(sourceKt, DEFAULT_G1_RACES);
+    const fresh = new CompatibilitySearcher(goldenSourceKt, DEFAULT_G1_RACES);
     const t0 = performance.now();
     let hokkoTopScore = -1;
     let changedCount = 0;
@@ -221,7 +228,7 @@ describe("CompatibilitySearcher - Python 3.15 Golden Parity", () => {
   });
 
   it("detects added and updated characters via diffCharaData", () => {
-    const oldMap = parseCharaData(sourceKt);
+    const oldMap = parseCharaData(goldenSourceKt);
     const modified = new Map(oldMap);
     const firstKey = Array.from(oldMap.keys())[0];
     modified.set(firstKey, new Set([...oldMap.get(firstKey)!, "__NEW_ELEMENT__"]));
@@ -294,6 +301,29 @@ describe("CompatibilitySearcher - Python 3.15 Golden Parity", () => {
     expect(bigMaxRes.length).toBe(300);
     for (let i = 1; i < bigMaxRes.length; i++) {
       expect(bigMaxRes[i - 1].score).toBeGreaterThanOrEqual(bigMaxRes[i].score);
+    }
+  });
+
+  it("parses and searches the live bundled public/data/source.kt cleanly", () => {
+    const live = new CompatibilitySearcher(liveSourceKt, DEFAULT_G1_RACES);
+    expect(live.characters.length).toBeGreaterThanOrEqual(golden.characterCount);
+    expect(live.elementScores.size).toBeGreaterThan(0);
+
+    const sampleRoot = live.characters[0];
+    for (const useRaceBonus of [false, true]) {
+      const results = live.searchPuzzlePath({
+        rootCharacter: sampleRoot,
+        allowDuplicates: false,
+        maxResults: 5,
+        maxPerParent: 1,
+        useRaceBonus,
+      });
+      expect(results.length).toBe(5);
+      for (const r of results) {
+        expect(new Set(r.assignment).size).toBe(7);
+        const bd = live.calculateTreeBreakdown(r.assignment, useRaceBonus);
+        expect(bd.total).toBe(r.score);
+      }
     }
   });
 });

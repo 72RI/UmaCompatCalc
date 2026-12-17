@@ -80,7 +80,7 @@ function normalizeBasePath(basePath: string): string {
 }
 
 /**
- * Extract an explicit locale from a URL pathname (e.g. "/ko/" or "/umasearch/zh-tw/").
+ * Extract an explicit locale from a URL pathname (e.g. "/ko/" or "/UmaCompatCalc/zh-tw/").
  * Returns null for the root path ("/") or any non-locale segment.
  */
 export function getLocaleFromPathname(
