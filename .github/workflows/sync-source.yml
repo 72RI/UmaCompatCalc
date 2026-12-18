@@ -2,8 +2,8 @@ name: Sync Source.kt from mee1080/umaishow
 
 on:
   schedule:
-    # Daily at 06:00 JST (21:00 UTC)
-    - cron: "0 21 * * *"
+    # Twice daily at 00:30 JST (15:30 UTC) and 12:30 JST (03:30 UTC)
+    - cron: "30 3,15 * * *"
   workflow_dispatch:
 
 permissions:
