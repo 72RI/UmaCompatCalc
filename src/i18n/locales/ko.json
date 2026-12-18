@@ -16,6 +16,7 @@
     "menu.show_g1_editor": "G1 보너스 편집",
     "menu.show_profile_editor": "프로필 관리",
     "menu.show_chara_name_editor": "캐릭터 이름 편집",
+    "menu.show_race_name_editor": "레이스 이름 편집",
     "menu.race_bonus": "공통 G1 보너스(+3점/G1) 반영",
     "menu.language": "언어 (Language)",
     "menu.help": "사용법",
@@ -188,6 +189,7 @@
     "translation.toggle_show_chara_editor": "\"캐릭터 이름 편집\" 탭 표시",
     "translation.toggle_edit_existing_chara": "기존 캐릭터 이름 편집 활성화",
     "translation.danger_edit_existing_warning": "Danger Zone: 이 옵션은 오역이나 오표기가 있을 경우 내장된 공식 캐릭터 이름을 덮어쓸 수 있게 합니다. 변경 사항은 브라우저의 로컬 사용자 데이터에만 저장되며, 초기화하기 전까지 향후 저장소 업데이트보다 우선 적용됩니다.",
+    "translation.toggle_show_race_editor": "\"레이스 이름 편집\" 탭 표시",
 
     "chara_editor.filter_placeholder": "일본어 또는 표시 이름으로 필터...",
     "chara_editor.untranslated_heading": "미번역 캐릭터",
@@ -209,6 +211,20 @@
     "chara_editor.reset_all_toast": "사용자 지정 캐릭터 이름 {count}건을 초기화했습니다.",
     "chara_editor.no_matches": "일치하는 캐릭터가 없습니다.",
     "chara_editor.active_existing_hint": "기존 번역 캐릭터에 대한 사용자 덮어쓰기 {count}건이 적용 중입니다.",
+
+    "race_editor.filter_placeholder": "일본어 또는 사용자 지정 레이스명으로 필터...",
+    "race_editor.heading": "G1 레이스 이름 편집",
+    "race_editor.count": "편집됨 {edited} / 전체 {total}개 레이스",
+    "race_editor.col_custom": "사용자 지정 이름",
+    "race_editor.badge_edited": "편집됨",
+    "race_editor.save": "저장",
+    "race_editor.clear": "지우기",
+    "race_editor.reset_all": "이 언어의 사용자 레이스명 모두 초기화",
+    "race_editor.reset_all_confirm": "이 언어에 저장된 사용자 지정 레이스 이름({count}건)을 모두 초기화할까요?",
+    "race_editor.saved_toast": "「{jp}」의 표시 이름을「{name}」(으)로 저장했습니다.",
+    "race_editor.cleared_toast": "「{jp}」의 사용자 지정 레이스 이름을 해제했습니다.",
+    "race_editor.reset_all_toast": "사용자 지정 레이스 이름 {count}건을 초기화했습니다.",
+    "race_editor.no_matches": "일치하는 레이스가 없습니다.",
 
     "footer.license": "라이선스: {license}",
     "footer.source_code": "소스 코드 (GitHub)",
@@ -249,7 +265,10 @@
     "err.source.fetch_http": "GitHub에서 최신 상성 데이터를 가져오지 못했습니다 (HTTP {status}).",
     "err.chara_name.control_chars": "캐릭터 이름에 제어 문자는 사용할 수 없습니다.",
     "err.chara_name.too_long": "캐릭터 이름은 {max}자 이내로 입력해 주세요.",
-    "err.chara_name.too_many_bytes": "캐릭터 이름의 바이트 길이가 제한을 초과했습니다."
+    "err.chara_name.too_many_bytes": "캐릭터 이름의 바이트 길이가 제한을 초과했습니다.",
+    "err.race_name.control_chars": "레이스 이름에 제어 문자는 사용할 수 없습니다.",
+    "err.race_name.too_long": "레이스 이름은 {max}자 이내로 입력해 주세요.",
+    "err.race_name.too_many_bytes": "레이스 이름의 바이트 길이가 제한을 초과했습니다."
   },
   "data": {
     "chara": {

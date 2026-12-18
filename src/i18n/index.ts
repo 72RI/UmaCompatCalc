@@ -62,6 +62,13 @@ export function isNonJaLocale(code: unknown): code is NonJaLocaleCode {
   return code === "en" || code === "zh-TW" || code === "zh-CN" || code === "ko";
 }
 
+const RACE_GRADE_SUFFIX_RE = /（(クラシック級|シニア級)）$/;
+
+/** Strip trailing Classic/Senior grade suffix from a race name to obtain its canonical base name. */
+export function normalizeRaceBaseName(name: string): string {
+  return name.trim().replace(RACE_GRADE_SUFFIX_RE, "");
+}
+
 /** Canonical lowercase URL path segment for each locale (/ja/, /en/, /zh-tw/, /zh-cn/, /ko/). */
 export const LOCALE_URL_SLUGS: Readonly<Record<LocaleCode, string>> = {
   ja: "ja",
@@ -355,6 +362,65 @@ export class I18nService {
     );
   }
 
+  /**
+   * Replace all user-defined race name overrides across all non-ja locales
+   * while preserving any overrides for other data categories.
+   */
+  setAllRaceOverrides(
+    overrides: Partial<Record<NonJaLocaleCode, Record<string, string>>>,
+  ): void {
+    for (const locale of NON_JA_LOCALE_CODES) {
+      const existing = this.dataOverrides.get(locale);
+      const rawMap = overrides[locale];
+      const cleaned: Record<string, string> = {};
+      if (rawMap) {
+        for (const [k, v] of Object.entries(rawMap)) {
+          const baseKey = normalizeRaceBaseName(k);
+          if (baseKey && typeof v === "string") {
+            const trimmed = v.trim();
+            if (trimmed.length > 0) {
+              cleaned[baseKey] = trimmed;
+            }
+          }
+        }
+      }
+      const hasRace = Object.keys(cleaned).length > 0;
+      if (existing) {
+        if (hasRace) {
+          existing.race = cleaned;
+        } else {
+          delete existing.race;
+        }
+        if (Object.keys(existing).length === 0) {
+          this.dataOverrides.delete(locale);
+        }
+      } else if (hasRace) {
+        this.dataOverrides.set(locale, { race: cleaned });
+      }
+    }
+  }
+
+  getBundledRaceName(name: string, locale: LocaleCode = this.locale): string | null {
+    if (!name) return null;
+    if (locale === "ja") return name;
+    const raw = LOCALE_BUNDLES[locale]?.data.race?.[name];
+    if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      if (trimmed.length > 0) return trimmed;
+    }
+    return null;
+  }
+
+  getUserRaceOverride(name: string, locale: LocaleCode = this.locale): string | null {
+    if (!name || locale === "ja") return null;
+    const raw = this.dataOverrides.get(locale)?.race?.[name];
+    if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      if (trimmed.length > 0) return trimmed;
+    }
+    return null;
+  }
+
   trData(category: DataCategory, name: string): string {
     if (!name) return name;
     const loc = this.locale;
@@ -374,7 +440,27 @@ export class I18nService {
   }
 
   trRace(name: string): string {
-    return this.trData("race", name);
+    if (!name || this.locale === "ja") return name;
+    const exactOverride = this.getUserRaceOverride(name);
+    if (exactOverride) return exactOverride;
+    const exactBundled = this.getBundledRaceName(name);
+    if (exactBundled) return exactBundled;
+
+    const match = RACE_GRADE_SUFFIX_RE.exec(name);
+    if (match) {
+      const grade = match[1];
+      const base = name.slice(0, match.index);
+      const baseTranslated =
+        this.getUserRaceOverride(base) ?? this.getBundledRaceName(base);
+      if (baseTranslated) {
+        const localizedGrade = this.trGrade(grade);
+        const isCjk = this.locale === "zh-TW" || this.locale === "zh-CN";
+        return isCjk
+          ? `${baseTranslated}（${localizedGrade}）`
+          : `${baseTranslated} (${localizedGrade})`;
+      }
+    }
+    return name;
   }
 
   trGrade(name: string): string {

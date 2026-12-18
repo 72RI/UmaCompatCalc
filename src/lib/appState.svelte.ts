@@ -136,7 +136,14 @@ class ReactiveAppBridge {
 
   trRace(name: string): string {
     void this.snap.locale;
+    void this.snap.version;
     return this.controller.i18n.trRace(name);
+  }
+
+  getUserRaceOverride(name: string): string | null {
+    void this.snap.locale;
+    void this.snap.version;
+    return this.controller.i18n.getUserRaceOverride(name);
   }
 
   trGrade(name: string): string {

@@ -164,6 +164,19 @@
                 {/if}
               </div>
             </div>
+
+            <label class="flex cursor-pointer items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={appBridge.snap.settings.showRaceNameEditorTab}
+                onchange={(e) =>
+                  appBridge.controller.setShowRaceNameEditorTab(
+                    e.currentTarget.checked,
+                  )}
+                class="accent-cyan-600"
+              />
+              <span>{appBridge.tr("translation.toggle_show_race_editor")}</span>
+            </label>
           </div>
         </section>
       {:else if doc}

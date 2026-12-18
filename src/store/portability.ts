@@ -348,6 +348,21 @@ export function importBackupJson(
       }
     }
 
+    for (const [loc, map] of Object.entries(incoming.raceNameOverrides)) {
+      if (!map) continue;
+      const locKey = loc as NonJaLocaleCode;
+      const nextMap: Record<string, string> = {
+        ...(merged.raceNameOverrides[locKey] ?? {}),
+      };
+      for (const [raceName, customName] of Object.entries(map)) {
+        if (!isSafeObjectKey(raceName)) continue;
+        nextMap[raceName] = customName;
+      }
+      if (Object.keys(nextMap).length > 0) {
+        merged.raceNameOverrides[locKey] = nextMap;
+      }
+    }
+
     merged.settings = {
       ...merged.settings,
       locale: incoming.settings.locale,
@@ -359,6 +374,7 @@ export function importBackupJson(
         incoming.settings.showExcludeUntranslatedOption &&
         incoming.settings.excludeUntranslated,
       showCharaNameEditorTab: incoming.settings.showCharaNameEditorTab,
+      showRaceNameEditorTab: incoming.settings.showRaceNameEditorTab,
     };
     merged.updatedAt = new Date().toISOString();
 

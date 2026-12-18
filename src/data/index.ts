@@ -24,6 +24,41 @@ export const GRADE_TAB_ORDER = [
 
 export type GradeName = (typeof GRADE_TAB_ORDER)[number];
 
+const RACE_GRADE_SUFFIX_PATTERN = /（(?:クラシック|シニア)級）$/;
+
+export interface NormalizedG1RaceMeta {
+  readonly baseName: string;
+  readonly grades: readonly GradeName[];
+}
+
+/**
+ * Unique normalized G1 race list derived from DEFAULT_RACE_SCHEDULE (Classic/Senior suffixes stripped),
+ * preserving calendar/grade appearance order (Junior -> Classic -> Senior).
+ */
+export const NORMALIZED_G1_RACES: readonly NormalizedG1RaceMeta[] = (() => {
+  const map = new Map<string, GradeName[]>();
+  for (const grade of GRADE_TAB_ORDER) {
+    const periods = DEFAULT_RACE_SCHEDULE[grade];
+    if (!periods) continue;
+    for (const races of Object.values(periods)) {
+      for (const raw of races) {
+        const base = raw.trim().replace(RACE_GRADE_SUFFIX_PATTERN, "");
+        if (!base) continue;
+        const existing = map.get(base);
+        if (!existing) {
+          map.set(base, [grade]);
+        } else if (!existing.includes(grade)) {
+          existing.push(grade);
+        }
+      }
+    }
+  }
+  return Array.from(map.entries()).map(([baseName, grades]) => ({
+    baseName,
+    grades,
+  }));
+})();
+
 export const KANA_ROWS: readonly (readonly [rowName: string, chars: string])[] = [
   ["ア行", "アイウエオァィゥェォヴあいうえおぁぃぅぇぉ"],
   ["カ行", "カキクケコガギグゲゴかきくけこがぎぐげご"],

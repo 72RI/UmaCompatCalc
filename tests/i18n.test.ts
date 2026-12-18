@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_RACE_SCHEDULE, GRADE_TAB_ORDER, KANA_ROWS } from "../src/data";
+import {
+  DEFAULT_RACE_SCHEDULE,
+  GRADE_TAB_ORDER,
+  KANA_ROWS,
+  NORMALIZED_G1_RACES,
+} from "../src/data";
 import {
   buildLocalePathname,
   CodedError,
@@ -253,5 +258,52 @@ describe("5-Language i18n, Help Docs, Browser Detection, and CodedError", () => 
     i18n.setLocale("ja");
     expect(i18n.trChara("スペシャルウィーク")).toBe("スペシャルウィーク");
     expect(i18n.isCharaTranslated("デアリングタクト")).toBe(true);
+  });
+
+  it("derives 34 unique normalized G1 races and expands custom race names across grade suffixes", () => {
+    expect(NORMALIZED_G1_RACES.length).toBe(34);
+    const arima = NORMALIZED_G1_RACES.find((r) => r.baseName === "有馬記念");
+    expect(arima?.grades).toEqual(["クラシック級", "シニア級"]);
+
+    const i18n = new I18nService("en");
+    // Unedited race falls back to Japanese
+    expect(i18n.trRace("有馬記念（クラシック級）")).toBe("有馬記念（クラシック級）");
+
+    i18n.setAllRaceOverrides({
+      en: {
+        有馬記念: "Arima Kinen",
+        日本ダービー: "Japanese Derby",
+      },
+      ko: {
+        有馬記念: "아리마 기념",
+      },
+      "zh-TW": {
+        有馬記念: "有馬紀念",
+      },
+      "zh-CN": {
+        有馬記念: "有马纪念",
+      },
+    });
+
+    expect(i18n.trRace("有馬記念")).toBe("Arima Kinen");
+    expect(i18n.trRace("有馬記念（クラシック級）")).toBe("Arima Kinen (Classic)");
+    expect(i18n.trRace("有馬記念（シニア級）")).toBe("Arima Kinen (Senior)");
+    expect(i18n.trRace("日本ダービー")).toBe("Japanese Derby");
+    expect(i18n.trRace("皐月賞")).toBe("皐月賞");
+
+    i18n.setLocale("ko");
+    expect(i18n.trRace("有馬記念（クラシック級）")).toBe("아리마 기념 (클래식급)");
+    expect(i18n.trRace("日本ダービー")).toBe("日本ダービー");
+
+    i18n.setLocale("zh-TW");
+    expect(i18n.trRace("有馬記念（クラシック級）")).toBe("有馬紀念（經典級）");
+
+    i18n.setLocale("zh-CN");
+    expect(i18n.trRace("有馬記念（シニア級）")).toBe("有马纪念（资深级）");
+
+    // ja always keeps canonical Japanese regardless of non-ja overrides
+    i18n.setLocale("ja");
+    expect(i18n.trRace("有馬記念（クラシック級）")).toBe("有馬記念（クラシック級）");
+    expect(i18n.trRace("有馬記念")).toBe("有馬記念");
   });
 });

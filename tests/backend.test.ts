@@ -13,6 +13,7 @@ import { I18nService } from "../src/i18n";
 import {
   AppController,
   MAX_CUSTOM_CHARA_NAME_LENGTH,
+  MAX_CUSTOM_RACE_NAME_LENGTH,
   MAX_PROFILE_NAME_LENGTH,
   StorageAdapter,
   decodeProfileShareCode,
@@ -939,5 +940,84 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
     expect(newerOutcome.diff.addedCharacters).toEqual(["自動配信新ウマ娘"]);
 
     storage.close();
+  });
+
+  it("manages per-locale user race name overrides, validation, __proto__ guard, and backup persistence", async () => {
+    const dbName = `test-race-i18n-${Date.now()}-${Math.random()}`;
+    const ctrl = new AppController({
+      storage: new StorageAdapter(dbName),
+      engine: new EngineClient(false),
+      fetchFn: makeMockFetch(),
+    });
+    await ctrl.bootstrap();
+    await ctrl.setLocale("en");
+
+    expect(ctrl.getSnapshot().settings.showRaceNameEditorTab).toBe(false);
+    expect(ctrl.getSnapshot().raceNameOverrides).toEqual({});
+
+    await ctrl.setShowRaceNameEditorTab(true);
+    expect(ctrl.getSnapshot().settings.showRaceNameEditorTab).toBe(true);
+
+    // Passing a Classic-suffixed key normalizes to canonical base key "有馬記念"
+    const res = await ctrl.setRaceNameOverride("en", "有馬記念（クラシック級）", "Arima Kinen");
+    expect(res).toEqual({ isOverridden: true, savedName: "Arima Kinen" });
+    expect(ctrl.getSnapshot().raceNameOverrides.en).toEqual({ 有馬記念: "Arima Kinen" });
+    expect(ctrl.i18n.trRace("有馬記念")).toBe("Arima Kinen");
+    expect(ctrl.i18n.trRace("有馬記念（シニア級）")).toBe("Arima Kinen (Senior)");
+
+    // Validation rejects control chars and >60 chars
+    await expect(ctrl.setRaceNameOverride("en", "皐月賞", "Bad\nRace")).rejects.toThrow(/制御文字/);
+    await expect(
+      ctrl.setRaceNameOverride("en", "皐月賞", "r".repeat(MAX_CUSTOM_RACE_NAME_LENGTH + 1)),
+    ).rejects.toThrow(/60 文字以内/);
+
+    // Backup export + cold IndexedDB restart preserves raceNameOverrides and toggle
+    const exportedJson = ctrl.exportBackup();
+    ctrl.dispose();
+
+    const ctrl2 = new AppController({
+      storage: new StorageAdapter(dbName),
+      engine: new EngineClient(false),
+      fetchFn: makeMockFetch(),
+    });
+    await ctrl2.bootstrap();
+    expect(ctrl2.getSnapshot().settings.showRaceNameEditorTab).toBe(true);
+    expect(ctrl2.i18n.trRace("有馬記念（クラシック級）")).toBe("Arima Kinen (Classic)");
+
+    // Reset all race overrides for en, then restore via merge backup
+    const cleared = await ctrl2.resetLocaleRaceNameOverrides("en");
+    expect(cleared).toBe(1);
+    expect(ctrl2.i18n.trRace("有馬記念")).toBe("有馬記念");
+
+    await ctrl2.importBackup(exportedJson, "merge");
+    expect(ctrl2.i18n.trRace("有馬記念（シニア級）")).toBe("Arima Kinen (Senior)");
+
+    // __proto__ injection guard inside raceNameOverrides
+    const maliciousRaceJson = `{
+      "format": "umacompatcalc-pwa-backup",
+      "version": 1,
+      "exportedAt": "2026-12-19T00:00:00Z",
+      "data": {
+        "schemaVersion": 1,
+        "updatedAt": "2026-12-19T00:00:00Z",
+        "settings": { "locale": "en", "theme": "system", "useRaceBonus": false, "instantSearch": false },
+        "profiles": {},
+        "activeExcludeProfileId": null,
+        "g1RaceOverrides": {},
+        "charaNameOverrides": {},
+        "raceNameOverrides": {
+          "en": {
+            "__proto__": "Evil",
+            "日本ダービー": "Japanese Derby"
+          }
+        },
+        "savedQueries": []
+      }
+    }`;
+    const safeRes = importBackupJson(maliciousRaceJson, JSON.parse(ctrl2.exportBackup()).data, "replace");
+    expect(Object.getPrototypeOf(safeRes.store.raceNameOverrides.en)).toBe(Object.prototype);
+    expect(Object.keys(safeRes.store.raceNameOverrides.en ?? {})).toEqual(["日本ダービー"]);
+
+    ctrl2.dispose();
   });
 });

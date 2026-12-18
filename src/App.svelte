@@ -17,11 +17,12 @@
   import G1EditorView from "./ui/G1EditorView.svelte";
   import HelpModal from "./ui/HelpModal.svelte";
   import ProfileView from "./ui/ProfileView.svelte";
+  import RaceNameEditorView from "./ui/RaceNameEditorView.svelte";
   import SearchView from "./ui/SearchView.svelte";
   import SettingsBar from "./ui/SettingsBar.svelte";
   import ToastHost from "./ui/ToastHost.svelte";
 
-  type ActivePageId = HelpPageId | "charaNames";
+  type ActivePageId = HelpPageId | "charaNames" | "raceNames";
 
   let activePage = $state<ActivePageId>("search");
   let showHelp = $state(false);
@@ -34,8 +35,16 @@
       appBridge.snap.settings.showCharaNameEditorTab,
   );
 
+  const showRaceEditorTab = $derived(
+    appBridge.snap.locale !== "ja" &&
+      appBridge.snap.settings.showRaceNameEditorTab,
+  );
+
   $effect(() => {
     if (!showCharaEditorTab && activePage === "charaNames") {
+      activePage = "search";
+    }
+    if (!showRaceEditorTab && activePage === "raceNames") {
       activePage = "search";
     }
   });
@@ -49,7 +58,7 @@
   function openHelp(): void {
     if (helpTab === null) {
       helpTab =
-        activePage === "charaNames"
+        activePage === "charaNames" || activePage === "raceNames"
           ? appBridge.snap.locale === "ja"
             ? "search"
             : "translation"
@@ -153,6 +162,15 @@
             {appBridge.tr("menu.show_chara_name_editor")}
           </button>
         {/if}
+        {#if showRaceEditorTab}
+          <button
+            type="button"
+            class={`rounded-md px-3 py-1.5 ${activePage === "raceNames" ? "bg-white text-cyan-700 shadow-sm dark:bg-slate-900 dark:text-cyan-400" : "opacity-75 hover:opacity-100"}`}
+            onclick={() => (activePage = "raceNames")}
+          >
+            {appBridge.tr("menu.show_race_name_editor")}
+          </button>
+        {/if}
       </nav>
       <button
         type="button"
@@ -181,8 +199,10 @@
         <ProfileView />
       {:else if activePage === "g1"}
         <G1EditorView />
-      {:else}
+      {:else if activePage === "charaNames"}
         <CharaNameEditorView />
+      {:else}
+        <RaceNameEditorView />
       {/if}
     </main>
   {/if}

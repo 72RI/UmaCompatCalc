@@ -16,6 +16,7 @@
     "menu.show_g1_editor": "G1賽事編輯",
     "menu.show_profile_editor": "設定檔管理",
     "menu.show_chara_name_editor": "角色名稱編輯",
+    "menu.show_race_name_editor": "賽事名稱編輯",
     "menu.race_bonus": "計入共通G1賽事加成 (+3點/G1)",
     "menu.language": "語言 (Language)",
     "menu.help": "使用說明",
@@ -188,6 +189,7 @@
     "translation.toggle_show_chara_editor": "顯示「角色名稱編輯」分頁",
     "translation.toggle_edit_existing_chara": "啟用編輯既有角色名稱",
     "translation.danger_edit_existing_warning": "Danger Zone：此選項允許您在發現誤譯或錯字時覆寫內建的官方角色名稱。變更僅儲存於本機瀏覽器資料中，且在您重設前將持續優先於後續的官方資料更新。",
+    "translation.toggle_show_race_editor": "顯示「賽事名稱編輯」分頁",
 
     "chara_editor.filter_placeholder": "依日文名或顯示名稱篩選...",
     "chara_editor.untranslated_heading": "未翻譯角色",
@@ -209,6 +211,20 @@
     "chara_editor.reset_all_toast": "已重設 {count} 筆自訂角色名稱",
     "chara_editor.no_matches": "找不到符合的角色。",
     "chara_editor.active_existing_hint": "目前有 {count} 筆既有角色名稱的自訂覆寫生效中。",
+
+    "race_editor.filter_placeholder": "依日文名或自訂賽事名稱篩選...",
+    "race_editor.heading": "G1 賽事名稱編輯",
+    "race_editor.count": "已編輯 {edited} / 共 {total} 場賽事",
+    "race_editor.col_custom": "自訂名稱",
+    "race_editor.badge_edited": "已編輯",
+    "race_editor.save": "儲存",
+    "race_editor.clear": "清除",
+    "race_editor.reset_all": "重設此語言的所有自訂賽事名稱",
+    "race_editor.reset_all_confirm": "確定要重設此語言已儲存的所有自訂賽事名稱（{count} 筆）嗎？",
+    "race_editor.saved_toast": "已將「{jp}」的顯示名稱儲存為「{name}」",
+    "race_editor.cleared_toast": "已清除「{jp}」的自訂賽事名稱",
+    "race_editor.reset_all_toast": "已重設 {count} 筆自訂賽事名稱",
+    "race_editor.no_matches": "找不到符合的賽事。",
 
     "footer.license": "授權條款: {license}",
     "footer.source_code": "原始碼 (GitHub)",
@@ -249,7 +265,10 @@
     "err.source.fetch_http": "無法從 GitHub 取得最新相性資料 (HTTP {status})",
     "err.chara_name.control_chars": "角色名稱不可包含控制字元。",
     "err.chara_name.too_long": "角色名稱請在 {max} 字以內。",
-    "err.chara_name.too_many_bytes": "角色名稱的位元組長度超過上限。"
+    "err.chara_name.too_many_bytes": "角色名稱的位元組長度超過上限。",
+    "err.race_name.control_chars": "賽事名稱不可包含控制字元。",
+    "err.race_name.too_long": "賽事名稱請在 {max} 字以內。",
+    "err.race_name.too_many_bytes": "賽事名稱的位元組長度超過上限。"
   },
   "data": {
     "chara": {

@@ -16,6 +16,7 @@
     "menu.show_g1_editor": "G1赛事编辑",
     "menu.show_profile_editor": "配置管理",
     "menu.show_chara_name_editor": "角色名称编辑",
+    "menu.show_race_name_editor": "赛事名称编辑",
     "menu.race_bonus": "计入共同G1赛事加成 (+3点/G1)",
     "menu.language": "语言 (Language)",
     "menu.help": "使用说明",
@@ -188,6 +189,7 @@
     "translation.toggle_show_chara_editor": "显示“角色名称编辑”标签页",
     "translation.toggle_edit_existing_chara": "启用编辑已有角色名称",
     "translation.danger_edit_existing_warning": "Danger Zone：此选项允许您在发现误译或错别字时覆盖内置的官方角色名称。更改仅保存在本地浏览器数据中，且在您重置前将持续优先于后续的仓库翻译更新。",
+    "translation.toggle_show_race_editor": "显示“赛事名称编辑”标签页",
 
     "chara_editor.filter_placeholder": "按日文名或显示名称筛选...",
     "chara_editor.untranslated_heading": "未翻译角色",
@@ -209,6 +211,20 @@
     "chara_editor.reset_all_toast": "已重置 {count} 项自定义角色名称",
     "chara_editor.no_matches": "未找到匹配的角色。",
     "chara_editor.active_existing_hint": "当前有 {count} 项已有角色名称的自定义覆盖生效中。",
+
+    "race_editor.filter_placeholder": "按日文名或自定义赛事名称筛选...",
+    "race_editor.heading": "G1 赛事名称编辑",
+    "race_editor.count": "已编辑 {edited} / 共 {total} 场赛事",
+    "race_editor.col_custom": "自定义名称",
+    "race_editor.badge_edited": "已编辑",
+    "race_editor.save": "保存",
+    "race_editor.clear": "清除",
+    "race_editor.reset_all": "重置此语言的所有自定义赛事名称",
+    "race_editor.reset_all_confirm": "确定要重置此语言已保存的所有自定义赛事名称（{count} 项）吗？",
+    "race_editor.saved_toast": "已将「{jp}」的显示名称保存为「{name}」",
+    "race_editor.cleared_toast": "已清除「{jp}」的自定义赛事名称",
+    "race_editor.reset_all_toast": "已重置 {count} 项自定义赛事名称",
+    "race_editor.no_matches": "未找到匹配的赛事。",
 
     "footer.license": "许可证: {license}",
     "footer.source_code": "源代码 (GitHub)",
@@ -249,7 +265,10 @@
     "err.source.fetch_http": "无法从 GitHub 获取最新相性数据 (HTTP {status})",
     "err.chara_name.control_chars": "角色名称不能包含控制字符。",
     "err.chara_name.too_long": "角色名称请在 {max} 个字符以内。",
-    "err.chara_name.too_many_bytes": "角色名称的字节长度超出上限。"
+    "err.chara_name.too_many_bytes": "角色名称的字节长度超出上限。",
+    "err.race_name.control_chars": "赛事名称不能包含控制字符。",
+    "err.race_name.too_long": "赛事名称请在 {max} 个字符以内。",
+    "err.race_name.too_many_bytes": "赛事名称的字节长度超出上限。"
   },
   "data": {
     "chara": {

@@ -6,6 +6,7 @@ import {
   detectBrowserLocale,
   isNonJaLocale,
   normalizeLocaleCode,
+  normalizeRaceBaseName,
   type LocaleCode,
   type NonJaLocaleCode,
 } from "../i18n";
@@ -14,6 +15,7 @@ export const CURRENT_SCHEMA_VERSION = 1;
 export const DEFAULT_PROFILE_NAME = "未所持・除外デフォルト";
 export const MAX_PROFILE_NAME_LENGTH = 40;
 export const MAX_CUSTOM_CHARA_NAME_LENGTH = 60;
+export const MAX_CUSTOM_RACE_NAME_LENGTH = 60;
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F]/;
 const FORBIDDEN_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -108,6 +110,38 @@ export function validateCustomCharaName(raw: string): string {
   return clean;
 }
 
+/**
+ * Validate and trim a user-supplied custom race display name.
+ * Empty strings return "" (meaning clear/remove override).
+ * Rejects control characters and names exceeding 60 characters or 255 UTF-8 bytes.
+ */
+export function validateCustomRaceName(raw: string): string {
+  const clean = raw.trim();
+  if (!clean) return "";
+  if (CONTROL_CHAR_PATTERN.test(clean)) {
+    throw new CodedError(
+      "err.race_name.control_chars",
+      undefined,
+      "レース名に制御文字は使用できません。",
+    );
+  }
+  if (countProfileNameChars(clean) > MAX_CUSTOM_RACE_NAME_LENGTH) {
+    throw new CodedError(
+      "err.race_name.too_long",
+      { max: MAX_CUSTOM_RACE_NAME_LENGTH },
+      `レース名は ${MAX_CUSTOM_RACE_NAME_LENGTH} 文字以内で入力してください。`,
+    );
+  }
+  if (utf8EncoderForValidation.encode(clean).length > 255) {
+    throw new CodedError(
+      "err.race_name.too_many_bytes",
+      undefined,
+      "レース名のバイト長が上限を超えています。",
+    );
+  }
+  return clean;
+}
+
 function sanitizeCustomCharaName(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const stripped = raw.replace(/[\u0000-\u001F\u007F]/g, "").trim();
@@ -167,6 +201,7 @@ export interface AppSettings {
   showExcludeUntranslatedOption: boolean;
   excludeUntranslated: boolean;
   showCharaNameEditorTab: boolean;
+  showRaceNameEditorTab: boolean;
   lastKnownSourceSha: string | null;
   lastKnownCharacters: string[];
 }
@@ -181,6 +216,8 @@ export interface UserStoreV1 {
   g1RaceOverrides: Record<string, string[]>;
   /** Per-locale user-defined character display name overrides (ja canonical name -> custom name). */
   charaNameOverrides: Partial<Record<NonJaLocaleCode, Record<string, string>>>;
+  /** Per-locale user-defined normalized G1 race display name overrides (ja base race name -> custom name). */
+  raceNameOverrides: Partial<Record<NonJaLocaleCode, Record<string, string>>>;
   savedQueries: SavedSearchQuery[];
 }
 
@@ -214,6 +251,7 @@ export function createDefaultUserStore(
       showExcludeUntranslatedOption: false,
       excludeUntranslated: false,
       showCharaNameEditorTab: false,
+      showRaceNameEditorTab: false,
       lastKnownSourceSha: null,
       lastKnownCharacters: [],
     },
@@ -228,6 +266,7 @@ export function createDefaultUserStore(
     activeExcludeProfileId: null,
     g1RaceOverrides: {},
     charaNameOverrides: {},
+    raceNameOverrides: {},
     savedQueries: [],
   };
 }
@@ -295,6 +334,10 @@ export function normalizeUserStore(raw: unknown): UserStoreV1 {
       typeof rawSettings.showCharaNameEditorTab === "boolean"
         ? rawSettings.showCharaNameEditorTab
         : base.settings.showCharaNameEditorTab,
+    showRaceNameEditorTab:
+      typeof rawSettings.showRaceNameEditorTab === "boolean"
+        ? rawSettings.showRaceNameEditorTab
+        : base.settings.showRaceNameEditorTab,
     lastKnownSourceSha:
       typeof rawSettings.lastKnownSourceSha === "string"
         ? rawSettings.lastKnownSourceSha
@@ -374,6 +417,32 @@ export function normalizeUserStore(raw: unknown): UserStoreV1 {
     }
   }
 
+  const raceNameOverrides: Partial<Record<NonJaLocaleCode, Record<string, string>>> = {};
+  if (
+    obj.raceNameOverrides &&
+    typeof obj.raceNameOverrides === "object" &&
+    !Array.isArray(obj.raceNameOverrides)
+  ) {
+    for (const [rawLoc, rawMap] of Object.entries(
+      obj.raceNameOverrides as Record<string, unknown>,
+    )) {
+      if (!isNonJaLocale(rawLoc) || !rawMap || typeof rawMap !== "object" || Array.isArray(rawMap)) {
+        continue;
+      }
+      const cleanedMap: Record<string, string> = {};
+      for (const [rawRace, rawCustom] of Object.entries(rawMap as Record<string, unknown>)) {
+        const cleanRace = normalizeRaceBaseName(rawRace);
+        const cleanCustom = sanitizeCustomCharaName(rawCustom);
+        if (isSafeObjectKey(cleanRace) && cleanCustom) {
+          cleanedMap[cleanRace] = cleanCustom;
+        }
+      }
+      if (Object.keys(cleanedMap).length > 0) {
+        raceNameOverrides[rawLoc] = cleanedMap;
+      }
+    }
+  }
+
   const savedQueries: SavedSearchQuery[] = [];
   if (Array.isArray(obj.savedQueries)) {
     for (const q of obj.savedQueries) {
@@ -415,6 +484,7 @@ export function normalizeUserStore(raw: unknown): UserStoreV1 {
     activeExcludeProfileId,
     g1RaceOverrides,
     charaNameOverrides,
+    raceNameOverrides,
     savedQueries,
   };
 }
