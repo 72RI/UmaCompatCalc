@@ -291,7 +291,7 @@
   </section>
 
   <CharacterGrid
-    characters={appBridge.snap.characters}
+    characters={appBridge.snap.visibleCharacters}
     selected={draftSelected}
     onChange={(next) => (draftSelected = next)}
   />

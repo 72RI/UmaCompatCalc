@@ -9,7 +9,7 @@ import {
   groupCharactersByKana,
 } from "../src/data";
 import { EngineClient } from "../src/engine";
-import { I18nService } from "../src/i18n";
+import { CodedError, I18nService } from "../src/i18n";
 import {
   AppController,
   MAX_CUSTOM_CHARA_NAME_LENGTH,
@@ -205,7 +205,7 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
     ctrl.dispose();
   });
 
-  it("supports JSON backup/restore, legacy desktop settings.json import, and compact share codes", async () => {
+  it("supports JSON backup/restore, rejects legacy desktop settings.json, and handles compact share codes", async () => {
     const ctrl = new AppController({
       storage: new StorageAdapter(`test-port-${Date.now()}-${Math.random()}`),
       engine: new EngineClient(false),
@@ -250,34 +250,24 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
       useRaceBonus: true,
     });
 
-    // 3. Legacy Python desktop settings.json import (auto-detects & diffs G1 overrides!)
+    // 3. Reject legacy Python desktop settings.json (removed)
     const legacySettingsJson = JSON.stringify({
       last_locale: "zh",
       use_race_bonus: true,
       active_exclude_profile: "旧デスクトップ未所持",
       profiles: {
         旧デスクトップ未所持: ["スペシャルウィーク", "サイレンススズカ"],
-        因子候補: ["オグリキャップ"],
       },
       g1_race_overrides: {
-        // Identical to base -> should NOT pollute g1RaceOverrides!
-        アーモンドアイ: [...DEFAULT_G1_RACES["アーモンドアイ"]],
-        // Actually modified -> SHOULD be stored as patch!
         アグネスタキオン: ["日本ダービー", "皐月賞"],
       },
     });
+    await expect(ctrl.importBackup(legacySettingsJson, "merge")).rejects.toSatisfy(
+      (err: unknown) => err instanceof CodedError && err.code === "err.backup.unknown_schema",
+    );
 
-    const legacyRes = await ctrl.importBackup(legacySettingsJson, "merge");
-    expect(legacyRes.sourceFormat).toBe("legacy-desktop");
-    expect(legacyRes.importedProfiles).toBe(2);
-    expect(legacyRes.importedG1Overrides).toBe(1);
-    const snap = ctrl.getSnapshot();
-    // Legacy desktop "zh" migrates cleanly to zh-CN (or zh-TW if browser is zh-TW)
-    expect(["zh-CN", "zh-TW"]).toContain(snap.locale);
-    expect(snap.settings.useRaceBonus).toBe(true);
-    expect(snap.g1RaceOverrides["アーモンドアイ"]).toBeUndefined();
-    expect(snap.g1RaceOverrides["アグネスタキオン"]).toEqual(["日本ダービー", "皐月賞"]);
-    expect(snap.availableCharacters).not.toContain("スペシャルウィーク");
+    // Prepare a G1 override for roundtrip check below
+    await ctrl.setCharacterG1Races("アグネスタキオン", ["日本ダービー", "皐月賞"]);
 
     // 4. PWA JSON backup roundtrip (new format + legacy umasearch-pwa-backup compatibility)
     const exportedEnvelope = JSON.parse(ctrl.exportBackup()) as {
@@ -636,8 +626,19 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
     const enBundledCount = allChars.filter((c) => ctrl.i18n.hasBundledCharaTranslation(c, "en")).length;
     await ctrl.setShowExcludeUntranslatedOption(true);
     await ctrl.setExcludeUntranslated(true);
+    expect(ctrl.getSnapshot().visibleCharacters.length).toBe(enBundledCount);
+    expect(ctrl.getSnapshot().visibleCharacters).not.toContain("デアリングタクト");
     expect(ctrl.getSnapshot().availableCharacters.length).toBe(enBundledCount);
     expect(ctrl.getSnapshot().availableCharacters).not.toContain("デアリングタクト");
+
+    // G1 progress scoped to visibleCharacters reflects the untranslated filter
+    const filteredG1Progress = ctrl.getG1RegistrationProgress(
+      ctrl.getSnapshot().visibleCharacters,
+    );
+    expect(filteredG1Progress.total).toBe(enBundledCount);
+    for (const c of filteredG1Progress.unregistered) {
+      expect(ctrl.i18n.isCharaTranslated(c, "en")).toBe(true);
+    }
 
     // Search results must also exclude untranslated characters
     const searchEn = await ctrl.search({
@@ -654,17 +655,21 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
       }
     }
 
-    // 4. Union with global exclusion profile
+    // 4. Union with global exclusion profile (visibleCharacters stays unaffected by global exclude)
     const exclProf = await ctrl.createProfile("EN Exclude", ["スペシャルウィーク"]);
     await ctrl.setActiveExcludeProfile(exclProf.id);
+    expect(ctrl.getSnapshot().visibleCharacters.length).toBe(enBundledCount);
+    expect(ctrl.getSnapshot().visibleCharacters).toContain("スペシャルウィーク");
     expect(ctrl.getSnapshot().availableCharacters.length).toBe(enBundledCount - 1);
     expect(ctrl.getSnapshot().availableCharacters).not.toContain("スペシャルウィーク");
 
-    // 5. User edits a null character -> treated as translated and immediately included in availableCharacters
+    // 5. User edits a null character -> treated as translated and immediately included in visible & availableCharacters
     const editRes = await ctrl.setCharaNameOverride("en", "デアリングタクト", "Daring Tact");
     expect(editRes).toEqual({ isOverridden: true, savedName: "Daring Tact" });
     expect(ctrl.i18n.trChara("デアリングタクト")).toBe("Daring Tact");
     expect(ctrl.i18n.isCharaTranslated("デアリングタクト", "en")).toBe(true);
+    expect(ctrl.getSnapshot().visibleCharacters).toContain("デアリングタクト");
+    expect(ctrl.getSnapshot().visibleCharacters.length).toBe(enBundledCount + 1);
     expect(ctrl.getSnapshot().availableCharacters).toContain("デアリングタクト");
     expect(ctrl.getSnapshot().availableCharacters.length).toBe(enBundledCount);
 
@@ -681,15 +686,18 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
       ctrl.setCharaNameOverride("en", "フリオーソ", "a".repeat(MAX_CUSTOM_CHARA_NAME_LENGTH + 1)),
     ).rejects.toThrow(/60 文字以内/);
 
-    // 7. Switching locales dynamically re-syncs availableCharacters
+    // 7. Switching locales dynamically re-syncs visibleCharacters & availableCharacters
     const koBundledCount = allChars.filter((c) => ctrl.i18n.hasBundledCharaTranslation(c, "ko")).length;
     await ctrl.setLocale("ko");
+    expect(ctrl.getSnapshot().visibleCharacters.length).toBe(koBundledCount);
     expect(ctrl.getSnapshot().availableCharacters.length).toBe(koBundledCount - 1);
 
     await ctrl.setLocale("ja");
+    expect(ctrl.getSnapshot().visibleCharacters.length).toBe(allChars.length);
     expect(ctrl.getSnapshot().availableCharacters.length).toBe(allChars.length - 1);
 
     await ctrl.setLocale("en");
+    expect(ctrl.getSnapshot().visibleCharacters.length).toBe(enBundledCount + 1);
     expect(ctrl.getSnapshot().availableCharacters.length).toBe(enBundledCount);
 
     // 8. Cold restart from IndexedDB preserves custom names, toggles, and active engine exclusions

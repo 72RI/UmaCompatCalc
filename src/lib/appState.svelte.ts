@@ -185,6 +185,16 @@ class ReactiveAppBridge {
     this.applyThemeToDocument(this.snap.settings.theme);
     this.syncDocumentMetadata(this.snap.locale);
 
+    // Automatically request persistent storage in the background when IndexedDB is active and not yet persisted
+    if (
+      this.snap.persistence.backend === "indexeddb" &&
+      this.snap.persistence.persisted === false
+    ) {
+      void this.controller.requestPersistentStorage().catch(() => {
+        // Ignore in restricted or unsupported browser contexts
+      });
+    }
+
     if (syncOutcome.diff.updatedCharacters.length > 0) {
       const names = syncOutcome.diff.updatedCharacters
         .map((c) => this.controller.i18n.trChara(c))

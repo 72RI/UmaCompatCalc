@@ -1,7 +1,6 @@
 <script lang="ts">
   import { DEFAULT_RACE_SCHEDULE, GRADE_TAB_ORDER, type GradeName } from "../data";
   import { appBridge } from "../lib/appState.svelte";
-  import { saveBackupViaFilePicker } from "../store";
 
   let unregisteredOnly = $state(false);
   let activeGrade = $state<GradeName>("ジュニア級");
@@ -10,20 +9,18 @@
 
   const progress = $derived.by(() => {
     void appBridge.snap.version;
-    return appBridge.controller.getG1RegistrationProgress();
+    return appBridge.controller.getG1RegistrationProgress(
+      appBridge.snap.visibleCharacters,
+    );
   });
 
   const selectableChars = $derived(
-    unregisteredOnly ? progress.unregistered : appBridge.snap.characters,
+    unregisteredOnly ? progress.unregistered : appBridge.snap.visibleCharacters,
   );
 
   $effect(() => {
-    if (selectableChars.length === 0) {
+    if (targetChara && !selectableChars.includes(targetChara)) {
       targetChara = "";
-      return;
-    }
-    if (!selectableChars.includes(targetChara)) {
-      targetChara = selectableChars[0];
     }
   });
 
@@ -52,6 +49,7 @@
   }
 
   function toggleRace(race: string): void {
+    if (!targetChara) return;
     const next = new Set(selectedRaces);
     if (next.has(race)) next.delete(race);
     else next.add(race);
@@ -67,6 +65,13 @@
       if (!ok) return;
     }
     const savedChar = targetChara;
+    const prevList = selectableChars;
+    const prevIdx = prevList.indexOf(savedChar);
+    const nextCandidate =
+      prevIdx !== -1 && prevIdx + 1 < prevList.length
+        ? prevList[prevIdx + 1]
+        : null;
+
     await appBridge.controller.setCharacterG1Races(savedChar, selectedRaces);
     appBridge.pushToast(
       appBridge.tr("g1.saved_toast", {
@@ -76,10 +81,8 @@
       "success",
     );
 
-    const list = selectableChars;
-    const idx = list.indexOf(savedChar);
-    if (idx !== -1 && idx + 1 < list.length) {
-      targetChara = list[idx + 1];
+    if (nextCandidate && selectableChars.includes(nextCandidate)) {
+      targetChara = nextCandidate;
     }
   }
 
@@ -96,18 +99,6 @@
       );
     }
   }
-
-  async function onExportG1Json(): Promise<void> {
-    const json = appBridge.controller.exportEffectiveG1Json();
-    try {
-      const saved = await saveBackupViaFilePicker(json, "default-g1.json");
-      if (saved) {
-        appBridge.pushToast(appBridge.tr("g1.exported_toast"), "success");
-      }
-    } catch (err) {
-      appBridge.pushToast(appBridge.formatError(err), "error", 5000);
-    }
-  }
 </script>
 
 <div class="flex flex-col gap-4">
@@ -117,6 +108,7 @@
       bind:value={targetChara}
       class="min-w-48 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
     >
+      <option value="">{appBridge.tr("common.unselected")}</option>
       {#each selectableChars as c (c)}
         <option value={c}>
           {appBridge.trChara(c)}{appBridge.snap.g1RaceOverrides[c] ? " *" : ""}
@@ -129,7 +121,11 @@
       <span>{appBridge.tr("g1.unregistered_only")}</span>
     </label>
 
-    <span class="text-slate-500">
+    <span
+      class={progress.unregistered.length > 0
+        ? "font-medium text-amber-600 dark:text-amber-400"
+        : "text-slate-500"}
+    >
       {appBridge.tr("g1.progress_badge", {
         remaining: progress.unregistered.length,
         registered: progress.registeredCount,
@@ -140,7 +136,8 @@
     <div class="ml-auto flex flex-wrap gap-2">
       <button
         type="button"
-        class="rounded border border-slate-300 px-2.5 py-1.5 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+        disabled={!targetChara}
+        class="rounded border border-slate-300 px-2.5 py-1.5 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
         onclick={() => (selectedRaces = new Set())}
       >
         {appBridge.tr("g1.clear")}
@@ -154,13 +151,6 @@
           {appBridge.tr("g1.reset_default")}
         </button>
       {/if}
-      <button
-        type="button"
-        class="rounded border border-slate-300 px-2.5 py-1.5 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-        onclick={onExportG1Json}
-      >
-        {appBridge.tr("g1.export_json")}
-      </button>
       <button
         type="button"
         disabled={!targetChara}
@@ -197,7 +187,7 @@
         </h3>
         <div class="flex flex-col gap-1.5">
           {#each races as race (race)}
-            {@const disabled = isRaceDisabled(race, races)}
+            {@const disabled = !targetChara || isRaceDisabled(race, races)}
             <label
               class={`flex items-center gap-2 text-xs ${disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}
             >
