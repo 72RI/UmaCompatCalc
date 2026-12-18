@@ -11,6 +11,7 @@ import { CodedError, normalizeLocaleCode, type NonJaLocaleCode } from "../i18n";
 import {
   createId,
   CURRENT_SCHEMA_VERSION,
+  isSafeObjectKey,
   normalizeUserStore,
   sanitizeProfileName,
   type UserProfile,
@@ -228,7 +229,7 @@ export function convertLegacyDesktopSettings(
     )) {
       if (!Array.isArray(racesRaw)) continue;
       const cleanName = chara.trim();
-      if (!cleanName) continue;
+      if (!isSafeObjectKey(cleanName)) continue;
       const cleanRaces = cleanSorted(racesRaw);
       const base = baseG1[cleanName];
       if (base !== undefined && arraysEqual(cleanRaces, cleanSorted(base))) {
@@ -298,7 +299,19 @@ export function importBackupJson(
 
     let importedProfiles = 0;
     for (const incProfile of Object.values(incoming.profiles)) {
-      const targetId = nameToExistingId.get(incProfile.name) ?? incProfile.id;
+      const existingIdByName = nameToExistingId.get(incProfile.name);
+      let targetId: string;
+      if (existingIdByName !== undefined) {
+        targetId = existingIdByName;
+      } else if (
+        !isSafeObjectKey(incProfile.id) ||
+        Object.prototype.hasOwnProperty.call(merged.profiles, incProfile.id)
+      ) {
+        // Avoid overwriting an existing differently-named profile on ID collision (e.g. "default-exclude")
+        targetId = createId();
+      } else {
+        targetId = incProfile.id;
+      }
       const nextProf: UserProfile = { ...incProfile, id: targetId };
       merged.profiles[targetId] = nextProf;
       nameToExistingId.set(nextProf.name, targetId);
@@ -315,6 +328,7 @@ export function importBackupJson(
 
     let importedG1Overrides = 0;
     for (const [chara, races] of Object.entries(incoming.g1RaceOverrides)) {
+      if (!isSafeObjectKey(chara)) continue;
       merged.g1RaceOverrides[chara] = races.slice();
       importedG1Overrides++;
     }
@@ -326,6 +340,7 @@ export function importBackupJson(
         ...(merged.charaNameOverrides[locKey] ?? {}),
       };
       for (const [jpName, customName] of Object.entries(map)) {
+        if (!isSafeObjectKey(jpName)) continue;
         nextMap[jpName] = customName;
       }
       if (Object.keys(nextMap).length > 0) {
@@ -711,11 +726,53 @@ export function decodeSearchStateFromHash(hash: string): ShareableSearchState | 
   if (!rawQ) return null;
   try {
     const decoded = textDecoder.decode(base64UrlToBytes(rawQ));
-    const parsed = JSON.parse(decoded) as ShareableSearchState;
-    if (!parsed || typeof parsed.root !== "string" || !parsed.root) {
+    const parsed: unknown = JSON.parse(decoded);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return null;
     }
-    return parsed;
+    const obj = parsed as Record<string, unknown>;
+    if (typeof obj.root !== "string" || !obj.root.trim()) {
+      return null;
+    }
+
+    const out: ShareableSearchState = { root: obj.root.trim() };
+
+    if (obj.fixed && typeof obj.fixed === "object" && !Array.isArray(obj.fixed)) {
+      const rawFixed = obj.fixed as Record<string, unknown>;
+      const fixed: Partial<Record<SlotNodeId, string>> = {};
+      for (const slot of [2, 3, 4, 5, 6, 7] as const) {
+        const val = rawFixed[String(slot)];
+        if (typeof val === "string" && val.trim()) {
+          fixed[slot] = val.trim();
+        }
+      }
+      if (Object.keys(fixed).length > 0) {
+        out.fixed = fixed;
+      }
+    }
+
+    if (typeof obj.allowDuplicates === "boolean") {
+      out.allowDuplicates = obj.allowDuplicates;
+    }
+    if (
+      typeof obj.maxPerParent === "number" &&
+      Number.isFinite(obj.maxPerParent) &&
+      obj.maxPerParent >= 1
+    ) {
+      out.maxPerParent = Math.floor(obj.maxPerParent);
+    }
+    if (
+      typeof obj.maxResults === "number" &&
+      Number.isFinite(obj.maxResults) &&
+      obj.maxResults >= 1
+    ) {
+      out.maxResults = Math.floor(obj.maxResults);
+    }
+    if (typeof obj.useRaceBonus === "boolean") {
+      out.useRaceBonus = obj.useRaceBonus;
+    }
+
+    return out;
   } catch {
     return null;
   }
@@ -756,6 +813,18 @@ export function isFileSystemAccessSupported(): boolean {
   );
 }
 
+function isAbortError(err: unknown): boolean {
+  return (
+    (typeof DOMException !== "undefined" &&
+      err instanceof DOMException &&
+      err.name === "AbortError") ||
+    (typeof err === "object" &&
+      err !== null &&
+      "name" in err &&
+      (err as { name?: unknown }).name === "AbortError")
+  );
+}
+
 export async function saveBackupViaFilePicker(
   jsonText: string,
   suggestedName = "umacompatcalc-backup.json",
@@ -763,19 +832,26 @@ export async function saveBackupViaFilePicker(
   if (typeof window === "undefined") return false;
   const w = window as unknown as WindowWithFS;
   if (typeof w.showSaveFilePicker === "function") {
-    const handle = await w.showSaveFilePicker({
-      suggestedName,
-      types: [
-        {
-          description: "UmaCompatCalc JSON Backup",
-          accept: { "application/json": [".json"] },
-        },
-      ],
-    });
-    const writable = await handle.createWritable();
-    await writable.write(jsonText);
-    await writable.close();
-    return true;
+    try {
+      const handle = await w.showSaveFilePicker({
+        suggestedName,
+        types: [
+          {
+            description: "UmaCompatCalc JSON Backup",
+            accept: { "application/json": [".json"] },
+          },
+        ],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(jsonText);
+      await writable.close();
+      return true;
+    } catch (err) {
+      if (isAbortError(err)) {
+        return false;
+      }
+      throw err;
+    }
   }
   // Standard browser download fallback
   const blob = new Blob([jsonText], { type: "application/json;charset=utf-8" });
@@ -792,18 +868,25 @@ export async function loadBackupTextViaFilePicker(): Promise<string | null> {
   if (typeof window === "undefined") return null;
   const w = window as unknown as WindowWithFS;
   if (typeof w.showOpenFilePicker === "function") {
-    const [handle] = await w.showOpenFilePicker({
-      multiple: false,
-      types: [
-        {
-          description: "UmaCompatCalc JSON Backup / settings.json",
-          accept: { "application/json": [".json"] },
-        },
-      ],
-    });
-    if (!handle) return null;
-    const file = await handle.getFile();
-    return await file.text();
+    try {
+      const [handle] = await w.showOpenFilePicker({
+        multiple: false,
+        types: [
+          {
+            description: "UmaCompatCalc JSON Backup / settings.json",
+            accept: { "application/json": [".json"] },
+          },
+        ],
+      });
+      if (!handle) return null;
+      const file = await handle.getFile();
+      return await file.text();
+    } catch (err) {
+      if (isAbortError(err)) {
+        return null;
+      }
+      throw err;
+    }
   }
   return null;
 }

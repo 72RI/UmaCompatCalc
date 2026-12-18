@@ -179,7 +179,8 @@ class LazyDiffDomainBranch implements CandidateBranch {
         continue;
       }
       seen.add(pairKey);
-      cache.push({ g1: lo, g2: hi, score });
+      // Preserve slot orientation (g1 from dom1, g2 from dom2) while deduplicating unordered pairs
+      cache.push({ g1, g2, score });
     }
     return cache[idx];
   }
@@ -892,21 +893,19 @@ export class CompatibilitySearcher {
       const s2 =
         c3Table[rowOff + fixedG2Id] +
         (rbTable !== null ? rbTable[rowOff + fixedG2Id] : 0);
-      if (ranks[fixedG1Id] <= ranks[fixedG2Id]) {
-        return new StaticBranch([{ g1: fixedG1Id, g2: fixedG2Id, score: s1 + s2 }]);
-      }
-      return new StaticBranch([{ g1: fixedG2Id, g2: fixedG1Id, score: s1 + s2 }]);
+      // Preserve explicit fixed grandparent slot positions (g1 -> slot 4/6, g2 -> slot 5/7)
+      return new StaticBranch([{ g1: fixedG1Id, g2: fixedG2Id, score: s1 + s2 }]);
     }
 
     if (fixedG1Id !== null || fixedG2Id !== null) {
-      const fg = fixedG1Id !== null ? fixedG1Id : fixedG2Id!;
+      const isG1Fixed = fixedG1Id !== null;
+      const fg = isG1Fixed ? fixedG1Id : fixedG2Id!;
       if (!allowDuplicates && (fg === v1Id || fg === vpId)) {
         return new StaticBranch([]);
       }
-      const dom = fixedG1Id !== null ? domG2Ids : domG1Ids;
+      const dom = isG1Fixed ? domG2Ids : domG1Ids;
       const s1 =
         c3Table[rowOff + fg] + (rbTable !== null ? rbTable[rowOff + fg] : 0);
-      const rFg = ranks[fg];
       const items: BranchCandidate[] = [];
 
       if (rbTable === null) {
@@ -914,22 +913,22 @@ export class CompatibilitySearcher {
           const g = dom[k];
           if (g === v1Id || g === vpId || g === fg) continue;
           const total = s1 + c3Table[rowOff + g];
-          if (rFg <= ranks[g]) {
-            items.push({ g1: fg, g2: g, score: total });
-          } else {
-            items.push({ g1: g, g2: fg, score: total });
-          }
+          items.push(
+            isG1Fixed
+              ? { g1: fg, g2: g, score: total }
+              : { g1: g, g2: fg, score: total },
+          );
         }
       } else {
         for (let k = 0; k < dom.length; k++) {
           const g = dom[k];
           if (g === v1Id || g === vpId || g === fg) continue;
           const total = s1 + c3Table[rowOff + g] + rbTable[rowOff + g];
-          if (rFg <= ranks[g]) {
-            items.push({ g1: fg, g2: g, score: total });
-          } else {
-            items.push({ g1: g, g2: fg, score: total });
-          }
+          items.push(
+            isG1Fixed
+              ? { g1: fg, g2: g, score: total }
+              : { g1: g, g2: fg, score: total },
+          );
         }
       }
       items.sort((a, b) => b.score - a.score);
@@ -1181,15 +1180,19 @@ export class CompatibilitySearcher {
     const s2d = this.score2dTable;
     const s2dV1Off = v1Id * n;
 
-    interface ParentPair {
-      ub: number;
-      base: number;
-      i2: number;
-      i3: number;
-    }
-    const parentPairs: ParentPair[] = [];
+    const results = new MinHeap<SearchResult>(compareResultsAsc);
+    let minScoreInK = -1;
+    let count = 0;
 
     if (isSymmetricSearch) {
+      interface ParentPair {
+        ub: number;
+        base: number;
+        i2: number;
+        i3: number;
+      }
+      const parentPairs: ParentPair[] = [];
+
       for (let idx2 = 0; idx2 < v2Dom.length; idx2++) {
         const i2 = v2Dom[idx2];
         if (i2 === v1Id) continue;
@@ -1210,135 +1213,306 @@ export class CompatibilitySearcher {
           parentPairs.push({ ub, base, i2, i3 });
         }
       }
+
+      parentPairs.sort((a, b) => b.ub - a.ub);
+
+      for (let pIdx = 0; pIdx < parentPairs.length; pIdx++) {
+        const { ub, base, i2, i3 } = parentPairs[pIdx];
+        count++;
+        if (count % 100 === 0 && performance.now() - startTime > timeLimitMs) {
+          break;
+        }
+        if (results.size >= safeMaxResults && ub <= minScoreInK) {
+          break;
+        }
+
+        const lBr = leftBranches.get(i2)!;
+        const rBr = rightBranches.get(i3)!;
+        const l0 = lBr.get(0);
+        const r0 = rBr.get(0);
+        if (!l0 || !r0) continue;
+
+        let pairCount = 0;
+        // Exact 2D best-first heap: (-totalScore, leftIdx, rightIdx)
+        const pHeap = new TripletMinHeap();
+        pHeap.push(-(base + l0.score + r0.score), 0, 0);
+
+        while (pHeap.pop()) {
+          const totalScore = -pHeap.outKey;
+          const a = pHeap.outA;
+          const b = pHeap.outB;
+
+          if (results.size >= safeMaxResults && totalScore <= minScoreInK) {
+            break;
+          }
+
+          const la = lBr.get(a)!;
+          const rb = rBr.get(b)!;
+          const v4 = la.g1;
+          const v5 = la.g2;
+          const sLeft = la.score;
+          const v6 = rb.g1;
+          const v7 = rb.g2;
+
+          if (b === 0) {
+            const lnext = lBr.get(a + 1);
+            if (lnext !== undefined) {
+              const candS = base + lnext.score + r0.score;
+              if (results.size < safeMaxResults || candS > minScoreInK) {
+                pHeap.push(-candS, a + 1, 0);
+              }
+            }
+          }
+
+          if (!allowDuplicates && (v4 === i3 || v5 === i3)) {
+            continue;
+          }
+
+          const rnext = rBr.get(b + 1);
+          if (rnext !== undefined) {
+            const candS = base + sLeft + rnext.score;
+            if (results.size < safeMaxResults || candS > minScoreInK) {
+              pHeap.push(-candS, a, b + 1);
+            }
+          }
+
+          if (
+            !allowDuplicates &&
+            (v6 === i2 ||
+              v7 === i2 ||
+              v6 === v4 ||
+              v6 === v5 ||
+              v7 === v4 ||
+              v7 === v5)
+          ) {
+            continue;
+          }
+
+          // r2 < r3 is guaranteed in symmetric search, so [i2, i3, v4, v5, v6, v7] is already canonical
+          const assignment: AssignmentTuple = [
+            v1,
+            chars[i2],
+            chars[i3],
+            chars[v4],
+            chars[v5],
+            chars[v6],
+            chars[v7],
+          ];
+
+          let isAdded = false;
+          if (results.size < safeMaxResults) {
+            results.push({ score: totalScore, assignment });
+            isAdded = true;
+          } else if (totalScore > minScoreInK) {
+            results.replace({ score: totalScore, assignment });
+            minScoreInK = results.peek()!.score;
+            isAdded = true;
+          }
+          if (results.size >= safeMaxResults) {
+            minScoreInK = results.peek()!.score;
+          }
+          if (isAdded) {
+            pairCount++;
+            if (safeMaxPerParent !== null && pairCount >= safeMaxPerParent) {
+              break;
+            }
+          }
+        }
+      }
     } else {
+      // Asymmetric search (fixed slots or differing slot domains):
+      // Group mirrored parent orientations (i2, i3) and (i3, i2) into one unordered pair group
+      // so both orientations compete in a single exact best-first heap with canonical deduplication
+      // while emitted assignments preserve user-specified slot positions.
+      interface OrientationSpec {
+        readonly i2: number;
+        readonly i3: number;
+        readonly lBr: CandidateBranch;
+        readonly rBr: CandidateBranch;
+        readonly r0Score: number;
+      }
+      interface ParentPairGroup {
+        ub: number;
+        readonly base: number;
+        o0: OrientationSpec;
+        o1: OrientationSpec | null;
+      }
+
+      const groupByPair = new Map<number, ParentPairGroup>();
+      const groups: ParentPairGroup[] = [];
+
       for (let idx2 = 0; idx2 < v2Dom.length; idx2++) {
         const i2 = v2Dom[idx2];
         if (i2 === v1Id) continue;
+        const lBr = leftBranches.get(i2)!;
+        const l0 = lBr.get(0);
+        if (!l0) continue;
         const b2 = s2d[s2dV1Off + i2];
-        const lMax = leftBranches.get(i2)!.maxScore;
+        const lMax = lBr.maxScore;
         const s2dI2Off = i2 * n;
         const rbI2Off = rbTable !== null ? i2 * n : -1;
 
         for (let idx3 = 0; idx3 < v3Dom.length; idx3++) {
           const i3 = v3Dom[idx3];
           if (i3 === v1Id || i2 === i3) continue;
+          const rBr = rightBranches.get(i3)!;
+          const r0 = rBr.get(0);
+          if (!r0) continue;
+
           let base = b2 + s2d[s2dV1Off + i3] + s2d[s2dI2Off + i3];
           if (rbTable !== null) {
             base += rbTable[rbI2Off + i3];
           }
-          const ub = base + lMax + rightBranches.get(i3)!.maxScore;
-          parentPairs.push({ ub, base, i2, i3 });
-        }
-      }
-    }
+          const ub = base + lMax + rBr.maxScore;
+          const spec: OrientationSpec = { i2, i3, lBr, rBr, r0Score: r0.score };
 
-    parentPairs.sort((a, b) => b.ub - a.ub);
-
-    const results = new MinHeap<SearchResult>(compareResultsAsc);
-    let minScoreInK = -1;
-    let count = 0;
-
-    for (let pIdx = 0; pIdx < parentPairs.length; pIdx++) {
-      const { ub, base, i2, i3 } = parentPairs[pIdx];
-      count++;
-      if (count % 100 === 0 && performance.now() - startTime > timeLimitMs) {
-        break;
-      }
-      if (results.size >= safeMaxResults && ub <= minScoreInK) {
-        break;
-      }
-
-      const lBr = leftBranches.get(i2)!;
-      const rBr = rightBranches.get(i3)!;
-      const l0 = lBr.get(0);
-      const r0 = rBr.get(0);
-      if (!l0 || !r0) continue;
-
-      const r2 = ranks[i2];
-      const r3 = ranks[i3];
-      let pairCount = 0;
-
-      // Exact 2D best-first heap: (-totalScore, leftIdx, rightIdx)
-      const pHeap = new TripletMinHeap();
-      pHeap.push(-(base + l0.score + r0.score), 0, 0);
-
-      while (pHeap.pop()) {
-        const totalScore = -pHeap.outKey;
-        const a = pHeap.outA;
-        const b = pHeap.outB;
-
-        if (results.size >= safeMaxResults && totalScore <= minScoreInK) {
-          break;
-        }
-
-        const la = lBr.get(a)!;
-        const rb = rBr.get(b)!;
-        const v4 = la.g1;
-        const v5 = la.g2;
-        const sLeft = la.score;
-        const v6 = rb.g1;
-        const v7 = rb.g2;
-
-        if (b === 0) {
-          const lnext = lBr.get(a + 1);
-          if (lnext !== undefined) {
-            const candS = base + lnext.score + r0.score;
-            if (results.size < safeMaxResults || candS > minScoreInK) {
-              pHeap.push(-candS, a + 1, 0);
+          const loP = i2 < i3 ? i2 : i3;
+          const hiP = i2 < i3 ? i3 : i2;
+          const pairKey = (loP << 16) | hiP;
+          const existing = groupByPair.get(pairKey);
+          if (!existing) {
+            const grp: ParentPairGroup = { ub, base, o0: spec, o1: null };
+            groupByPair.set(pairKey, grp);
+            groups.push(grp);
+          } else {
+            if (ub > existing.ub) {
+              existing.ub = ub;
+            }
+            // Deterministic orientation tie-breaking: put lower rank i2 in o0
+            if (ranks[spec.i2] < ranks[existing.o0.i2]) {
+              existing.o1 = existing.o0;
+              existing.o0 = spec;
+            } else {
+              existing.o1 = spec;
             }
           }
         }
+      }
 
-        if (!allowDuplicates && (v4 === i3 || v5 === i3)) {
-          continue;
+      groups.sort((a, b) => b.ub - a.ub);
+
+      for (let gIdx = 0; gIdx < groups.length; gIdx++) {
+        const grp = groups[gIdx];
+        count++;
+        if (count % 100 === 0 && performance.now() - startTime > timeLimitMs) {
+          break;
+        }
+        if (results.size >= safeMaxResults && grp.ub <= minScoreInK) {
+          break;
         }
 
-        const rnext = rBr.get(b + 1);
-        if (rnext !== undefined) {
-          const candS = base + sLeft + rnext.score;
-          if (results.size < safeMaxResults || candS > minScoreInK) {
-            pHeap.push(-candS, a, b + 1);
-          }
+        const { base, o0, o1 } = grp;
+        let pairCount = 0;
+        const seenTrees = o1 !== null ? new Set<string>() : null;
+
+        // Pack 1-bit orientation into LSB of encodedA: (a << 1) | orient
+        const pHeap = new TripletMinHeap();
+        const o0l0 = o0.lBr.get(0)!;
+        pHeap.push(-(base + o0l0.score + o0.r0Score), 0, 0);
+        if (o1 !== null) {
+          const o1l0 = o1.lBr.get(0)!;
+          pHeap.push(-(base + o1l0.score + o1.r0Score), 1, 0);
         }
 
-        if (
-          !allowDuplicates &&
-          (v6 === i2 ||
-            v7 === i2 ||
-            v6 === v4 ||
-            v6 === v5 ||
-            v7 === v4 ||
-            v7 === v5)
-        ) {
-          continue;
-        }
+        while (pHeap.pop()) {
+          const totalScore = -pHeap.outKey;
+          const encodedA = pHeap.outA;
+          const orient = encodedA & 1;
+          const a = encodedA >>> 1;
+          const b = pHeap.outB;
 
-        const leftFirst =
-          r2 < r3 ||
-          (r2 === r3 &&
-            (ranks[v4] < ranks[v6] ||
-              (ranks[v4] === ranks[v6] && ranks[v5] <= ranks[v7])));
-
-        const assignment: AssignmentTuple = leftFirst
-          ? [v1, chars[i2], chars[i3], chars[v4], chars[v5], chars[v6], chars[v7]]
-          : [v1, chars[i3], chars[i2], chars[v6], chars[v7], chars[v4], chars[v5]];
-
-        let isAdded = false;
-        if (results.size < safeMaxResults) {
-          results.push({ score: totalScore, assignment });
-          isAdded = true;
-        } else if (totalScore > minScoreInK) {
-          results.replace({ score: totalScore, assignment });
-          minScoreInK = results.peek()!.score;
-          isAdded = true;
-        }
-        if (results.size >= safeMaxResults) {
-          minScoreInK = results.peek()!.score;
-        }
-        if (isAdded) {
-          pairCount++;
-          if (safeMaxPerParent !== null && pairCount >= safeMaxPerParent) {
+          if (results.size >= safeMaxResults && totalScore <= minScoreInK) {
             break;
+          }
+
+          const spec = orient === 0 ? o0 : o1!;
+          const { i2, i3, lBr, rBr, r0Score } = spec;
+          const la = lBr.get(a)!;
+          const rb = rBr.get(b)!;
+          const v4 = la.g1;
+          const v5 = la.g2;
+          const sLeft = la.score;
+          const v6 = rb.g1;
+          const v7 = rb.g2;
+
+          if (b === 0) {
+            const lnext = lBr.get(a + 1);
+            if (lnext !== undefined) {
+              const candS = base + lnext.score + r0Score;
+              if (results.size < safeMaxResults || candS > minScoreInK) {
+                pHeap.push(-candS, ((a + 1) << 1) | orient, 0);
+              }
+            }
+          }
+
+          if (!allowDuplicates && (v4 === i3 || v5 === i3)) {
+            continue;
+          }
+
+          const rnext = rBr.get(b + 1);
+          if (rnext !== undefined) {
+            const candS = base + sLeft + rnext.score;
+            if (results.size < safeMaxResults || candS > minScoreInK) {
+              pHeap.push(-candS, encodedA, b + 1);
+            }
+          }
+
+          if (
+            !allowDuplicates &&
+            (v6 === i2 ||
+              v7 === i2 ||
+              v6 === v4 ||
+              v6 === v5 ||
+              v7 === v4 ||
+              v7 === v5)
+          ) {
+            continue;
+          }
+
+          // Deduplicate unordered-tree equivalence across mirrored orientations (i2,i3) vs (i3,i2)
+          if (seenTrees !== null) {
+            const lg1 = ranks[v4] <= ranks[v5] ? v4 : v5;
+            const lg2 = ranks[v4] <= ranks[v5] ? v5 : v4;
+            const rg1 = ranks[v6] <= ranks[v7] ? v6 : v7;
+            const rg2 = ranks[v6] <= ranks[v7] ? v7 : v6;
+            const canonKey =
+              ranks[i2] < ranks[i3]
+                ? `${i2},${lg1},${lg2}|${i3},${rg1},${rg2}`
+                : `${i3},${rg1},${rg2}|${i2},${lg1},${lg2}`;
+            if (seenTrees.has(canonKey)) {
+              continue;
+            }
+            seenTrees.add(canonKey);
+          }
+
+          // Preserve user-constrained slot orientation in output assignment
+          const assignment: AssignmentTuple = [
+            v1,
+            chars[i2],
+            chars[i3],
+            chars[v4],
+            chars[v5],
+            chars[v6],
+            chars[v7],
+          ];
+
+          let isAdded = false;
+          if (results.size < safeMaxResults) {
+            results.push({ score: totalScore, assignment });
+            isAdded = true;
+          } else if (totalScore > minScoreInK) {
+            results.replace({ score: totalScore, assignment });
+            minScoreInK = results.peek()!.score;
+            isAdded = true;
+          }
+          if (results.size >= safeMaxResults) {
+            minScoreInK = results.peek()!.score;
+          }
+          if (isAdded) {
+            pairCount++;
+            if (safeMaxPerParent !== null && pairCount >= safeMaxPerParent) {
+              break;
+            }
           }
         }
       }

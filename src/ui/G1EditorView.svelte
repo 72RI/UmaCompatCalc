@@ -27,15 +27,16 @@
     }
   });
 
+  let lastSyncedG1Key = "";
   $effect(() => {
     void appBridge.snap.version;
-    if (!targetChara) {
-      selectedRaces = new Set();
-      return;
-    }
-    selectedRaces = new Set(
-      appBridge.controller.g1Service.getEffectiveRaces(targetChara),
-    );
+    const effective = targetChara
+      ? appBridge.controller.g1Service.getEffectiveRaces(targetChara)
+      : [];
+    const nextKey = `${targetChara}|${effective.join("\0")}`;
+    if (nextKey === lastSyncedG1Key) return;
+    lastSyncedG1Key = nextKey;
+    selectedRaces = new Set(effective);
   });
 
   const isTargetOverridden = $derived.by(() => {
@@ -86,6 +87,9 @@
     if (!targetChara) return;
     const changed = await appBridge.controller.resetCharacterG1Races(targetChara);
     if (changed) {
+      const effective = appBridge.controller.g1Service.getEffectiveRaces(targetChara);
+      lastSyncedG1Key = `${targetChara}|${effective.join("\0")}`;
+      selectedRaces = new Set(effective);
       appBridge.pushToast(
         appBridge.tr("g1.reset_toast", { chara: appBridge.trChara(targetChara) }),
         "info",
@@ -95,8 +99,14 @@
 
   async function onExportG1Json(): Promise<void> {
     const json = appBridge.controller.exportEffectiveG1Json();
-    await saveBackupViaFilePicker(json, "default-g1.json");
-    appBridge.pushToast(appBridge.tr("g1.exported_toast"), "success");
+    try {
+      const saved = await saveBackupViaFilePicker(json, "default-g1.json");
+      if (saved) {
+        appBridge.pushToast(appBridge.tr("g1.exported_toast"), "success");
+      }
+    } catch (err) {
+      appBridge.pushToast(appBridge.formatError(err), "error", 5000);
+    }
   }
 </script>
 

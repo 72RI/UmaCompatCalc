@@ -48,8 +48,10 @@ function idbSet(db: IDBDatabase, key: string, value: unknown): Promise<void> {
     const tx = db.transaction(STORE_KV, "readwrite");
     const store = tx.objectStore(STORE_KV);
     const req = store.put(value, key);
-    req.onsuccess = () => resolve();
     req.onerror = () => reject(req.error ?? new Error("IndexedDB put failed."));
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error("IndexedDB put transaction failed."));
+    tx.onabort = () => reject(tx.error ?? new Error("IndexedDB put transaction aborted."));
   });
 }
 
@@ -58,8 +60,10 @@ function idbDelete(db: IDBDatabase, key: string): Promise<void> {
     const tx = db.transaction(STORE_KV, "readwrite");
     const store = tx.objectStore(STORE_KV);
     const req = store.delete(key);
-    req.onsuccess = () => resolve();
     req.onerror = () => reject(req.error ?? new Error("IndexedDB delete failed."));
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error("IndexedDB delete transaction failed."));
+    tx.onabort = () => reject(tx.error ?? new Error("IndexedDB delete transaction aborted."));
   });
 }
 

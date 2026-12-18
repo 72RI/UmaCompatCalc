@@ -20,12 +20,14 @@
     appBridge.snap.profiles.find((p) => p.id === selectedProfileId) ?? null,
   );
 
+  let lastSyncedProfileKey = "";
   $effect(() => {
-    if (activeProfile) {
-      draftSelected = new Set(activeProfile.characters);
-    } else {
-      draftSelected = new Set();
-    }
+    const nextKey = activeProfile
+      ? `${activeProfile.id}|${activeProfile.updatedAt}|${activeProfile.characters.join("\0")}`
+      : "";
+    if (nextKey === lastSyncedProfileKey) return;
+    lastSyncedProfileKey = nextKey;
+    draftSelected = activeProfile ? new Set(activeProfile.characters) : new Set();
   });
 
   async function onNewProfile(): Promise<void> {

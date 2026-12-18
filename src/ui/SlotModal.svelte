@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { appBridge } from "../lib/appState.svelte";
   import { MAX_PROFILE_NAME_LENGTH, type SlotDomainSpec } from "../store";
   import CharacterGrid from "./CharacterGrid.svelte";
@@ -18,19 +19,31 @@
   let customSet = $state<Set<string>>(new Set());
 
   $effect(() => {
-    if (initialSpec?.type === "custom") {
-      activeTab = "custom";
-      customSet = new Set(initialSpec.characters);
-    } else if (initialSpec?.type === "profile") {
-      activeTab = "profile";
-      selectedProfileId = initialSpec.profileId;
-      inverted = initialSpec.inverted;
-    } else {
-      selectedProfileId = appBridge.snap.profiles[0]?.id ?? "";
-      inverted = false;
-      customSet = new Set();
-    }
+    const spec = initialSpec;
+    untrack(() => {
+      if (spec?.type === "custom") {
+        activeTab = "custom";
+        customSet = new Set(spec.characters);
+        if (!selectedProfileId) {
+          selectedProfileId = appBridge.snap.profiles[0]?.id ?? "";
+        }
+      } else if (spec?.type === "profile") {
+        activeTab = "profile";
+        selectedProfileId = spec.profileId;
+        inverted = spec.inverted;
+      } else {
+        selectedProfileId = appBridge.snap.profiles[0]?.id ?? "";
+        inverted = false;
+        customSet = new Set();
+      }
+    });
   });
+
+  function onKeydown(e: KeyboardEvent): void {
+    if (e.key === "Escape") {
+      onClose();
+    }
+  }
 
   const previewChars = $derived.by(() => {
     if (!selectedProfileId) return [];
@@ -90,10 +103,18 @@
   }
 </script>
 
+<svelte:window onkeydown={onKeydown} />
+
 <div
   class="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-4"
   role="dialog"
   aria-modal="true"
+  tabindex="-1"
+  aria-label={appBridge.tr("slot.dialog_title", { slot: slotLabel })}
+  onkeydown={onKeydown}
+  onclick={(e) => {
+    if (e.target === e.currentTarget) onClose();
+  }}
 >
   <div
     class="flex max-h-[88vh] w-full max-w-3xl flex-col rounded-xl border border-slate-200 bg-slate-50 shadow-2xl dark:border-slate-700 dark:bg-slate-950"

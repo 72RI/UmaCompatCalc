@@ -16,7 +16,13 @@ export const MAX_PROFILE_NAME_LENGTH = 40;
 export const MAX_CUSTOM_CHARA_NAME_LENGTH = 60;
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F]/;
+const FORBIDDEN_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const utf8EncoderForValidation = new TextEncoder();
+
+/** Guard against prototype-mutating keys (__proto__, constructor, prototype) in parsed JSON records. */
+export function isSafeObjectKey(key: string): boolean {
+  return key.length > 0 && !FORBIDDEN_OBJECT_KEYS.has(key);
+}
 
 /** Count Unicode code points (treats surrogate-pair emoji as 1 char). */
 export function countProfileNameChars(name: string): number {
@@ -299,9 +305,10 @@ export function normalizeUserStore(raw: unknown): UserStoreV1 {
   const profiles: Record<string, UserProfile> = {};
   if (obj.profiles && typeof obj.profiles === "object") {
     for (const [key, val] of Object.entries(obj.profiles as Record<string, unknown>)) {
-      if (!val || typeof val !== "object") continue;
+      if (!isSafeObjectKey(key) || !val || typeof val !== "object") continue;
       const p = val as Record<string, unknown>;
-      const id = typeof p.id === "string" && p.id.trim() ? p.id.trim() : key;
+      const rawId = typeof p.id === "string" ? p.id.trim() : "";
+      const id = isSafeObjectKey(rawId) ? rawId : key;
       const name =
         typeof p.name === "string" && p.name.trim()
           ? sanitizeProfileName(p.name, id)
@@ -332,8 +339,11 @@ export function normalizeUserStore(raw: unknown): UserStoreV1 {
     for (const [chara, races] of Object.entries(
       obj.g1RaceOverrides as Record<string, unknown>,
     )) {
-      if (typeof chara === "string" && chara.trim() && Array.isArray(races)) {
-        g1RaceOverrides[chara.trim()] = cleanStringArray(races);
+      if (typeof chara === "string" && Array.isArray(races)) {
+        const cleanChara = chara.trim();
+        if (isSafeObjectKey(cleanChara)) {
+          g1RaceOverrides[cleanChara] = cleanStringArray(races);
+        }
       }
     }
   }
@@ -354,7 +364,7 @@ export function normalizeUserStore(raw: unknown): UserStoreV1 {
       for (const [jpName, rawCustom] of Object.entries(rawMap as Record<string, unknown>)) {
         const cleanJp = jpName.trim();
         const cleanCustom = sanitizeCustomCharaName(rawCustom);
-        if (cleanJp && cleanCustom) {
+        if (isSafeObjectKey(cleanJp) && cleanCustom) {
           cleanedMap[cleanJp] = cleanCustom;
         }
       }

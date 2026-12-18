@@ -23,8 +23,6 @@ export default defineConfig({
       includeAssets: [
         "icons/icon.svg",
         "icons/icon-maskable.svg",
-        "data/source.kt",
-        "data/version.json",
       ],
       manifest: {
         name: "UmaCompatCalc - ウマ娘 継承相性探索",
@@ -52,8 +50,9 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // Note: icons/* and data/* are already listed in includeAssets above, so keep globPatterns
-        // scoped to built bundle assets + HTML/fonts to avoid duplicate precache entries.
+        // Note: icons/* are listed in includeAssets above, while data/* are served via
+        // NetworkFirst runtimeCaching (plus IndexedDB fallback) so fresh Source.kt updates
+        // are not shadowed by precacheAndRoute before a Service Worker reload.
         globPatterns: ["**/*.{js,css,html,woff2}"],
         navigateFallback: `${basePath}index.html`,
         navigateFallbackDenylist: [
@@ -64,9 +63,10 @@ export default defineConfig({
         runtimeCaching: [
           {
             urlPattern: /\/data\/(version\.json|source\.kt)$/,
-            handler: "StaleWhileRevalidate",
+            handler: "NetworkFirst",
             options: {
               cacheName: "umacompatcalc-data",
+              networkTimeoutSeconds: 5,
               expiration: {
                 maxEntries: 10,
                 maxAgeSeconds: 60 * 60 * 24 * 30,

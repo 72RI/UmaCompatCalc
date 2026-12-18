@@ -22,9 +22,10 @@ import {
   exportBackupJson,
   extractProfileShareCodeFromHash,
   importBackupJson,
+  saveBackupViaFilePicker,
   type UserStoreV1,
 } from "../src/store";
-import type { FetchLike } from "../src/sync";
+import { SourceSyncService, type FetchLike } from "../src/sync";
 
 const sourceKt = readFileSync(resolve(process.cwd(), "public/data/source.kt"), "utf-8");
 
@@ -729,5 +730,214 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
     expect(ctrl2.getSnapshot().availableCharacters.length).toBe(enBundledCount);
 
     ctrl2.dispose();
+  });
+
+  it("prevents merge ID collisions, blocks __proto__ injection, validates share URLs, and handles AbortError", async () => {
+    const dbName = `test-audit-hardening-${Date.now()}-${Math.random()}`;
+    const ctrl = new AppController({
+      storage: new StorageAdapter(dbName),
+      engine: new EngineClient(false),
+      fetchFn: makeMockFetch(),
+    });
+    await ctrl.bootstrap();
+
+    // 1. A-4: Rename "default-exclude" locally, then merge a backup that also has id "default-exclude" under another name
+    const defaultProf = ctrl.getSnapshot().profiles.find((p) => p.id === "default-exclude")!;
+    await ctrl.renameProfile(defaultProf.id, "マイ未所持リスト");
+    await ctrl.updateProfileCharacters(defaultProf.id, ["オグリキャップ"]);
+
+    const incomingBackup = JSON.stringify({
+      format: "umacompatcalc-pwa-backup",
+      version: 1,
+      exportedAt: "2026-12-18T00:00:00Z",
+      data: {
+        schemaVersion: 1,
+        updatedAt: "2026-12-18T00:00:00Z",
+        settings: { locale: "ja", theme: "system", useRaceBonus: false, instantSearch: false },
+        profiles: {
+          "default-exclude": {
+            id: "default-exclude",
+            name: "未所持・除外デフォルト",
+            characters: ["スペシャルウィーク"],
+            updatedAt: "2026-12-18T00:00:00Z",
+          },
+        },
+        activeExcludeProfileId: "default-exclude",
+        g1RaceOverrides: {},
+        charaNameOverrides: {},
+        savedQueries: [],
+      },
+    });
+    await ctrl.importBackup(incomingBackup, "merge");
+    const mergedProfiles = ctrl.getSnapshot().profiles;
+    expect(mergedProfiles.length).toBe(2);
+    const localRenamed = mergedProfiles.find((p) => p.name === "マイ未所持リスト");
+    const importedDefault = mergedProfiles.find((p) => p.name === "未所持・除外デフォルト");
+    expect(localRenamed?.characters).toEqual(["オグリキャップ"]);
+    expect(importedDefault?.characters).toEqual(["スペシャルウィーク"]);
+    expect(localRenamed?.id).not.toBe(importedDefault?.id);
+    expect(ctrl.getSnapshot().activeExcludeProfileId).toBe(importedDefault?.id);
+
+    // 2. B-3: Crafted JSON with __proto__ keys must not mutate object prototypes
+    const maliciousJson = `{
+      "format": "umacompatcalc-pwa-backup",
+      "version": 1,
+      "exportedAt": "2026-12-18T00:00:00Z",
+      "data": {
+        "schemaVersion": 1,
+        "updatedAt": "2026-12-18T00:00:00Z",
+        "settings": { "locale": "ja", "theme": "system", "useRaceBonus": false, "instantSearch": false },
+        "profiles": {
+          "__proto__": { "id": "__proto__", "name": "evil", "characters": ["スペシャルウィーク"] },
+          "safe-id": { "id": "safe-id", "name": "安全プロファイル", "characters": ["オグリキャップ"] }
+        },
+        "activeExcludeProfileId": null,
+        "g1RaceOverrides": {
+          "__proto__": ["日本ダービー"],
+          "アグネスタキオン": ["皐月賞"]
+        },
+        "charaNameOverrides": {
+          "en": {
+            "__proto__": "Evil",
+            "デアリングタクト": "Daring Tact"
+          }
+        },
+        "savedQueries": []
+      }
+    }`;
+    const safeImport = importBackupJson(maliciousJson, JSON.parse(ctrl.exportBackup()).data, "replace");
+    expect(Object.getPrototypeOf(safeImport.store.profiles)).toBe(Object.prototype);
+    expect(Object.getPrototypeOf(safeImport.store.g1RaceOverrides)).toBe(Object.prototype);
+    expect(Object.getPrototypeOf(safeImport.store.charaNameOverrides.en)).toBe(Object.prototype);
+    expect(Object.keys(safeImport.store.profiles)).toEqual(["safe-id"]);
+    expect(Object.keys(safeImport.store.g1RaceOverrides)).toEqual(["アグネスタキオン"]);
+    expect(Object.keys(safeImport.store.charaNameOverrides.en ?? {})).toEqual(["デアリングタクト"]);
+
+    // 3. B-4: decodeSearchStateFromHash rejects invalid types/NaN and applyTransientUseRaceBonus does not overwrite IndexedDB
+    const weirdPayload = btoa(
+      unescape(
+        encodeURIComponent(
+          JSON.stringify({
+            root: "ホッコータルマエ",
+            fixed: { 2: "オグリキャップ", 99: "不正スロット", 3: 12345 },
+            maxResults: "NaN",
+            maxPerParent: -5,
+            allowDuplicates: "yes",
+            useRaceBonus: true,
+          }),
+        ),
+      ),
+    )
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+    expect(decodeSearchStateFromHash(`#q=${weirdPayload}`)).toEqual({
+      root: "ホッコータルマエ",
+      fixed: { 2: "オグリキャップ" },
+      useRaceBonus: true,
+    });
+    expect(decodeSearchStateFromHash("#q=W10")).toBeNull(); // JSON array []
+
+    expect(ctrl.getSnapshot().settings.useRaceBonus).toBe(false);
+    await ctrl.applyTransientUseRaceBonus(true);
+    expect(ctrl.getSnapshot().effectiveUseRaceBonus).toBe(true);
+    expect(ctrl.getSnapshot().settings.useRaceBonus).toBe(false);
+    // Persisting another setting must NOT accidentally persist the transient URL useRaceBonus
+    await ctrl.setTheme("dark");
+    ctrl.dispose();
+
+    const ctrlReopen = new AppController({
+      storage: new StorageAdapter(dbName),
+      engine: new EngineClient(false),
+      fetchFn: makeMockFetch(),
+    });
+    await ctrlReopen.bootstrap();
+    expect(ctrlReopen.getSnapshot().settings.theme).toBe("dark");
+    expect(ctrlReopen.getSnapshot().settings.useRaceBonus).toBe(false);
+    expect(ctrlReopen.getSnapshot().effectiveUseRaceBonus).toBe(false);
+    ctrlReopen.dispose();
+
+    // 4. B-2: saveBackupViaFilePicker returns false cleanly on AbortError
+    const origWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      showSaveFilePicker: async () => {
+        throw new DOMException("The user aborted a request.", "AbortError");
+      },
+    };
+    try {
+      const saved = await saveBackupViaFilePicker('{"ok":true}');
+      expect(saved).toBe(false);
+    } finally {
+      if (origWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = origWindow;
+      }
+    }
+  });
+
+  it("recovers automatically from corrupted Source.kt cache and upgrades raw-github cache when newer bundled release arrives", async () => {
+    const dbName = `test-sync-recover-${Date.now()}-${Math.random()}`;
+    const storage = new StorageAdapter(dbName);
+    await storage.init();
+
+    // 1. A-5: Corrupted cached source.kt -> auto-clears and falls back to bundled /data/source.kt
+    await storage.saveCachedSource({
+      content: "CORRUPTED_NOT_KOTLIN_SOURCE",
+      sha: "bad-sha",
+      updatedAt: "2026-12-18T00:00:00Z",
+      origin: "bundled",
+    });
+    const sync1 = new SourceSyncService(storage, makeMockFetch(), "./data");
+    const recovered = await sync1.loadInitialSource();
+    expect(recovered.fromCache).toBe(false);
+    expect(recovered.record.origin).toBe("bundled");
+    expect(recovered.record.content).toBe(sourceKt);
+
+    // 2. A-5: Manual raw-github sync is preserved against older bundled meta, but superseded when bundled updatedAt is newer
+    const newerSourceKt = sourceKt.replace(
+      'const val chara: String = """',
+      'const val chara: String = """\n自動配信新ウマ娘:芝,中距離,先行',
+    );
+    const syncRaw = new SourceSyncService(
+      storage,
+      async () => new Response(sourceKt, { status: 200 }),
+      "./data",
+    );
+    const rawOutcome = await syncRaw.fetchLatestFromGitHubRaw(sourceKt);
+    expect(rawOutcome.record.origin).toBe("raw-github");
+
+    // Older bundled meta -> stays on raw-github cache
+    const syncOlder = new SourceSyncService(
+      storage,
+      makeMockFetch({
+        "./data/version.json": {
+          body: JSON.stringify({ sha: "older-sha", updatedAt: "2020-01-01T00:00:00Z" }),
+        },
+      }),
+      "./data",
+    );
+    const olderOutcome = await syncOlder.loadInitialSource();
+    expect(olderOutcome.fromCache).toBe(true);
+    expect(olderOutcome.record.origin).toBe("raw-github");
+
+    // Newer bundled meta (strictly newer updatedAt + new sha) -> fetches and updates cleanly
+    const syncNewer = new SourceSyncService(
+      storage,
+      makeMockFetch({
+        "./data/version.json": {
+          body: JSON.stringify({ sha: "newer-sha", updatedAt: "2099-01-01T00:00:00Z" }),
+        },
+        "./data/source.kt": { body: newerSourceKt },
+      }),
+      "./data",
+    );
+    const newerOutcome = await syncNewer.loadInitialSource();
+    expect(newerOutcome.fromCache).toBe(false);
+    expect(newerOutcome.isUpdated).toBe(true);
+    expect(newerOutcome.record.origin).toBe("pages");
+    expect(newerOutcome.diff.addedCharacters).toEqual(["自動配信新ウマ娘"]);
+
+    storage.close();
   });
 });
