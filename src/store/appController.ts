@@ -16,6 +16,7 @@ import type {
 import {
   CodedError,
   I18nService,
+  normalizeRaceBaseName,
   type LocaleCode,
   type NonJaLocaleCode,
 } from "../i18n";
@@ -35,8 +36,10 @@ import {
   countProfileNameChars,
   createDefaultUserStore,
   createId,
+  isSafeObjectKey,
   MAX_PROFILE_NAME_LENGTH,
   validateCustomCharaName,
+  validateCustomRaceName,
   type AppSettings,
   type SavedSearchQuery,
   type SlotDomainSpec,
@@ -66,6 +69,7 @@ export interface AppSnapshot {
   g1RaceOverrides: Record<string, string[]>;
   effectiveG1Races: G1RaceMap;
   charaNameOverrides: Partial<Record<NonJaLocaleCode, Record<string, string>>>;
+  raceNameOverrides: Partial<Record<NonJaLocaleCode, Record<string, string>>>;
   savedQueries: SavedSearchQuery[];
   locale: LocaleCode;
   version: number;
@@ -155,6 +159,12 @@ export class AppController {
           map ? { ...map } : {},
         ]),
       ) as Partial<Record<NonJaLocaleCode, Record<string, string>>>,
+      raceNameOverrides: Object.fromEntries(
+        Object.entries(this.store.raceNameOverrides).map(([loc, map]) => [
+          loc,
+          map ? { ...map } : {},
+        ]),
+      ) as Partial<Record<NonJaLocaleCode, Record<string, string>>>,
       savedQueries: this.store.savedQueries.slice(),
       locale: this.i18n.getLocale(),
       version: this.snapshotVersion,
@@ -179,6 +189,7 @@ export class AppController {
     this.store = await this.storage.loadUserStore();
     this.i18n.setLocale(options.urlLocale ?? this.store.settings.locale);
     this.i18n.setAllCharaOverrides(this.store.charaNameOverrides);
+    this.i18n.setAllRaceOverrides(this.store.raceNameOverrides);
 
     const syncOutcome = await this.syncService.loadInitialSource();
     this.currentSourceContent = syncOutcome.record.content;
@@ -386,6 +397,11 @@ export class AppController {
     await this.persistAndEmit();
   }
 
+  async setShowRaceNameEditorTab(enabled: boolean): Promise<void> {
+    this.store.settings.showRaceNameEditorTab = Boolean(enabled);
+    await this.persistAndEmit();
+  }
+
   // ==========================================================================
   // Per-locale User Character Name Overrides
   // ==========================================================================
@@ -449,6 +465,67 @@ export class AppController {
     if (this.i18n.getLocale() === locale && this.isExcludeUntranslatedActive()) {
       await this.syncExcludedToEngine();
     }
+    await this.persistAndEmit();
+    return count;
+  }
+
+  // ==========================================================================
+  // Per-locale User Race Name Overrides (keyed by normalized Japanese base name)
+  // ==========================================================================
+
+  async setRaceNameOverride(
+    locale: NonJaLocaleCode,
+    raceName: string,
+    rawCustomName: string | null,
+  ): Promise<{ isOverridden: boolean; savedName: string | null }> {
+    const cleanBase = normalizeRaceBaseName(raceName);
+    if (!isSafeObjectKey(cleanBase)) {
+      return { isOverridden: false, savedName: null };
+    }
+    const cleanCustom = rawCustomName === null ? "" : validateCustomRaceName(rawCustomName);
+    const bundled = this.i18n.getBundledRaceName(cleanBase, locale);
+    const currentMap = { ...(this.store.raceNameOverrides[locale] ?? {}) };
+
+    let isOverridden = false;
+    let savedName: string | null = null;
+    if (!cleanCustom || (bundled !== null && cleanCustom === bundled)) {
+      delete currentMap[cleanBase];
+    } else {
+      currentMap[cleanBase] = cleanCustom;
+      isOverridden = true;
+      savedName = cleanCustom;
+    }
+
+    if (Object.keys(currentMap).length > 0) {
+      this.store.raceNameOverrides[locale] = currentMap;
+    } else {
+      delete this.store.raceNameOverrides[locale];
+    }
+
+    this.i18n.setAllRaceOverrides(this.store.raceNameOverrides);
+    await this.persistAndEmit();
+    return { isOverridden, savedName };
+  }
+
+  async resetRaceNameOverride(
+    locale: NonJaLocaleCode,
+    raceName: string,
+  ): Promise<boolean> {
+    const cleanBase = normalizeRaceBaseName(raceName);
+    if (!cleanBase || !this.store.raceNameOverrides[locale]?.[cleanBase]) {
+      return false;
+    }
+    await this.setRaceNameOverride(locale, cleanBase, null);
+    return true;
+  }
+
+  async resetLocaleRaceNameOverrides(locale: NonJaLocaleCode): Promise<number> {
+    const existing = this.store.raceNameOverrides[locale];
+    const count = existing ? Object.keys(existing).length : 0;
+    if (count === 0) return 0;
+
+    delete this.store.raceNameOverrides[locale];
+    this.i18n.setAllRaceOverrides(this.store.raceNameOverrides);
     await this.persistAndEmit();
     return count;
   }
@@ -632,6 +709,7 @@ export class AppController {
     this.transientUseRaceBonus = null;
     this.i18n.setLocale(this.store.settings.locale);
     this.i18n.setAllCharaOverrides(this.store.charaNameOverrides);
+    this.i18n.setAllRaceOverrides(this.store.raceNameOverrides);
     await this.engine.setUseRaceBonus(this.store.settings.useRaceBonus);
     await this.engine.setRaceMap(this.g1Service.getEffectiveRaceMap());
     await this.syncExcludedToEngine();

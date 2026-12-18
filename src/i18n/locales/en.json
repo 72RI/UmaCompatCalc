@@ -16,6 +16,7 @@
     "menu.show_g1_editor": "G1 Race Editor",
     "menu.show_profile_editor": "Profile Manager",
     "menu.show_chara_name_editor": "Character Names",
+    "menu.show_race_name_editor": "Race Names",
     "menu.race_bonus": "Include Shared G1 Race Bonus (+3/G1)",
     "menu.language": "Language",
     "menu.help": "Help",
@@ -188,6 +189,7 @@
     "translation.toggle_show_chara_editor": "Show \"Character Names\" tab",
     "translation.toggle_edit_existing_chara": "Enable editing of existing character names",
     "translation.danger_edit_existing_warning": "Danger Zone: This option allows overwriting bundled official character names in case of mistranslations or typos. Changes are saved only in your local browser data and will continue taking priority over repository updates until reset.",
+    "translation.toggle_show_race_editor": "Show \"Race Names\" tab",
 
     "chara_editor.filter_placeholder": "Filter by Japanese or localized name...",
     "chara_editor.untranslated_heading": "Untranslated Characters",
@@ -209,6 +211,20 @@
     "chara_editor.reset_all_toast": "Reset {count} custom character name(s).",
     "chara_editor.no_matches": "No matching characters found.",
     "chara_editor.active_existing_hint": "{count} override(s) on existing character names are active.",
+
+    "race_editor.filter_placeholder": "Filter by Japanese or custom race name...",
+    "race_editor.heading": "G1 Race Names",
+    "race_editor.count": "{edited} edited / {total} races",
+    "race_editor.col_custom": "Custom Name",
+    "race_editor.badge_edited": "Edited",
+    "race_editor.save": "Save",
+    "race_editor.clear": "Clear",
+    "race_editor.reset_all": "Reset All Custom Race Names",
+    "race_editor.reset_all_confirm": "Reset all {count} custom race name(s) saved for this language?",
+    "race_editor.saved_toast": "Saved custom race name: \"{jp}\" → \"{name}\".",
+    "race_editor.cleared_toast": "Cleared custom race name for \"{jp}\".",
+    "race_editor.reset_all_toast": "Reset {count} custom race name(s).",
+    "race_editor.no_matches": "No matching races found.",
 
     "footer.license": "License: {license}",
     "footer.source_code": "Source Code (GitHub)",
@@ -249,7 +265,10 @@
     "err.source.fetch_http": "Failed to fetch latest affinity data from GitHub (HTTP {status}).",
     "err.chara_name.control_chars": "Control characters are not allowed in character names.",
     "err.chara_name.too_long": "Character name must be {max} characters or fewer.",
-    "err.chara_name.too_many_bytes": "Character name byte length exceeds the limit."
+    "err.chara_name.too_many_bytes": "Character name byte length exceeds the limit.",
+    "err.race_name.control_chars": "Control characters are not allowed in race names.",
+    "err.race_name.too_long": "Race name must be {max} characters or fewer.",
+    "err.race_name.too_many_bytes": "Race name byte length exceeds the limit."
   },
   "data": {
     "chara": {

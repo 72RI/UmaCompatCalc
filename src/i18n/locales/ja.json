@@ -16,6 +16,7 @@
     "menu.show_g1_editor": "G1レース編集",
     "menu.show_profile_editor": "プロファイル管理",
     "menu.show_chara_name_editor": "キャラ名編集",
+    "menu.show_race_name_editor": "レース名編集",
     "menu.race_bonus": "共通レースボーナス(+3点/G1)を考慮する",
     "menu.language": "言語 (Language)",
     "menu.help": "使い方",
@@ -188,6 +189,7 @@
     "translation.toggle_show_chara_editor": "「キャラ名編集」タブを表示する",
     "translation.toggle_edit_existing_chara": "既存のキャラクター名の編集を有効にする",
     "translation.danger_edit_existing_warning": "Danger Zone: 誤訳や誤表記がある場合に同梱の公式キャラクター名を上書きできる機能です。変更はお使いのブラウザのユーザーデータのみに保存され、リセットするまで今後のリポジトリ更新より優先されます。",
+    "translation.toggle_show_race_editor": "「レース名編集」タブを表示する",
 
     "chara_editor.filter_placeholder": "日本語名・表示名でフィルタ...",
     "chara_editor.untranslated_heading": "未翻訳キャラクター",
@@ -209,6 +211,20 @@
     "chara_editor.reset_all_toast": "カスタムキャラクター名（{count}件）をリセットしました",
     "chara_editor.no_matches": "一致するキャラクターが見つかりません。",
     "chara_editor.active_existing_hint": "既訳キャラクターの上書きが {count} 件有効です。",
+
+    "race_editor.filter_placeholder": "日本語名・表示名でフィルタ...",
+    "race_editor.heading": "G1レース名編集",
+    "race_editor.count": "編集済 {edited} / 全 {total} レース",
+    "race_editor.col_custom": "カスタム名",
+    "race_editor.badge_edited": "編集済",
+    "race_editor.save": "保存",
+    "race_editor.clear": "クリア",
+    "race_editor.reset_all": "この言語のカスタムレース名をすべてリセット",
+    "race_editor.reset_all_confirm": "この言語で保存されたカスタムレース名（{count}件）をすべてリセットしますか？",
+    "race_editor.saved_toast": "「{jp}」の表示名を「{name}」として保存しました",
+    "race_editor.cleared_toast": "「{jp}」のカスタム表示名を解除しました",
+    "race_editor.reset_all_toast": "カスタムレース名（{count}件）をリセットしました",
+    "race_editor.no_matches": "一致するレースが見つかりません。",
 
     "footer.license": "ライセンス: {license}",
     "footer.source_code": "ソースコード (GitHub)",
@@ -249,7 +265,10 @@
     "err.source.fetch_http": "GitHub からの相性データ取得に失敗しました (HTTP {status})",
     "err.chara_name.control_chars": "キャラクター名に制御文字は使用できません。",
     "err.chara_name.too_long": "キャラクター名は {max} 文字以内で入力してください。",
-    "err.chara_name.too_many_bytes": "キャラクター名のバイト長が上限を超えています。"
+    "err.chara_name.too_many_bytes": "キャラクター名のバイト長が上限を超えています。",
+    "err.race_name.control_chars": "レース名に制御文字は使用できません。",
+    "err.race_name.too_long": "レース名は {max} 文字以内で入力してください。",
+    "err.race_name.too_many_bytes": "レース名のバイト長が上限を超えています。"
   },
   "data": {
     "chara": {},
