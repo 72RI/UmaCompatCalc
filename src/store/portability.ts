@@ -1,19 +1,18 @@
 /**
- * Data portability: JSON backup/restore, Legacy Python settings.json importer,
+ * Data portability: JSON backup/restore,
  * ultra-compact Base64URL Bitset profile share codes, URL hash query sharing,
  * and optional File System Access API local file backup.
  */
 
-import { CHARACTER_ID_LEDGER, DEFAULT_G1_RACES } from "../data";
+import { CHARACTER_ID_LEDGER } from "../data";
 import { compareCodePoint } from "../engine/bitset";
-import type { G1RaceMap, SlotNodeId } from "../engine/types";
-import { CodedError, normalizeLocaleCode, type NonJaLocaleCode } from "../i18n";
+import type { SlotNodeId } from "../engine/types";
+import { CodedError, type NonJaLocaleCode } from "../i18n";
 import {
   createId,
   CURRENT_SCHEMA_VERSION,
   isSafeObjectKey,
   normalizeUserStore,
-  sanitizeProfileName,
   type UserProfile,
   type UserStoreV1,
 } from "./schema";
@@ -30,7 +29,7 @@ export interface PwaBackupEnvelope {
 
 export interface ImportResult {
   store: UserStoreV1;
-  sourceFormat: "pwa-backup" | "legacy-desktop";
+  sourceFormat: "pwa-backup";
   importedProfiles: number;
   importedG1Overrides: number;
 }
@@ -121,7 +120,7 @@ function strictBase64UrlToBytes(b64url: string): Uint8Array {
 }
 
 // ============================================================================
-// 1. JSON Backup / Restore + Legacy Python Desktop settings.json Importer
+// 1. JSON Backup / Restore
 // ============================================================================
 
 export function exportBackupJson(store: UserStoreV1): string {
@@ -146,114 +145,13 @@ function isRawUserStoreV1(obj: Record<string, unknown>): boolean {
   return obj.schemaVersion === CURRENT_SCHEMA_VERSION && typeof obj.settings === "object";
 }
 
-function cleanSorted(arr: unknown): string[] {
-  if (!Array.isArray(arr)) return [];
-  const s = new Set<string>();
-  for (const item of arr) {
-    if (typeof item === "string" && item.trim()) s.add(item.trim());
-  }
-  return Array.from(s).sort(compareCodePoint);
-}
-
-function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
-}
-
 /**
- * Convert legacy Python UmaSearch `%LOCALAPPDATA%/UmaSearch/settings.json` into UserStoreV1.
- * Extracts only actual diffs from DEFAULT_G1_RACES for g1_race_overrides.
- */
-export function convertLegacyDesktopSettings(
-  raw: Record<string, unknown>,
-  baseStore: UserStoreV1,
-  baseG1: Readonly<G1RaceMap> = DEFAULT_G1_RACES,
-): { store: UserStoreV1; importedProfiles: number; importedG1Overrides: number } {
-  const nowIso = new Date().toISOString();
-  const next = normalizeUserStore(baseStore);
-
-  if (typeof raw.use_race_bonus === "boolean") {
-    next.settings.useRaceBonus = raw.use_race_bonus;
-  }
-  const legacyLocale = normalizeLocaleCode(raw.last_locale);
-  if (legacyLocale) {
-    next.settings.locale = legacyLocale;
-  }
-
-  let importedProfiles = 0;
-  const nameToId = new Map<string, string>();
-  for (const p of Object.values(next.profiles)) {
-    nameToId.set(p.name, p.id);
-  }
-
-  if (raw.profiles && typeof raw.profiles === "object" && !Array.isArray(raw.profiles)) {
-    for (const [profName, charList] of Object.entries(
-      raw.profiles as Record<string, unknown>,
-    )) {
-      if (!Array.isArray(charList)) continue;
-      const cleanName = sanitizeProfileName(profName, "");
-      if (!cleanName) continue;
-      const existingId = nameToId.get(cleanName);
-      const id = existingId ?? createId();
-      next.profiles[id] = {
-        id,
-        name: cleanName,
-        characters: cleanSorted(charList),
-        updatedAt: nowIso,
-      };
-      nameToId.set(cleanName, id);
-      importedProfiles++;
-    }
-  }
-
-  if (typeof raw.active_exclude_profile === "string") {
-    const matchedId = nameToId.get(raw.active_exclude_profile.trim());
-    if (matchedId) {
-      next.activeExcludeProfileId = matchedId;
-    }
-  } else if (raw.active_exclude_profile === null) {
-    next.activeExcludeProfileId = null;
-  }
-
-  let importedG1Overrides = 0;
-  if (
-    raw.g1_race_overrides &&
-    typeof raw.g1_race_overrides === "object" &&
-    !Array.isArray(raw.g1_race_overrides)
-  ) {
-    for (const [chara, racesRaw] of Object.entries(
-      raw.g1_race_overrides as Record<string, unknown>,
-    )) {
-      if (!Array.isArray(racesRaw)) continue;
-      const cleanName = chara.trim();
-      if (!isSafeObjectKey(cleanName)) continue;
-      const cleanRaces = cleanSorted(racesRaw);
-      const base = baseG1[cleanName];
-      if (base !== undefined && arraysEqual(cleanRaces, cleanSorted(base))) {
-        // Matches default exactly: keep override store clean
-        delete next.g1RaceOverrides[cleanName];
-      } else {
-        next.g1RaceOverrides[cleanName] = cleanRaces;
-        importedG1Overrides++;
-      }
-    }
-  }
-
-  next.updatedAt = nowIso;
-  return { store: next, importedProfiles, importedG1Overrides };
-}
-
-/**
- * Import JSON from either a PWA backup file or a legacy desktop settings.json.
+ * Import JSON from a PWA backup file.
  */
 export function importBackupJson(
   jsonText: string,
   currentStore: UserStoreV1,
   mode: "replace" | "merge" = "merge",
-  baseG1: Readonly<G1RaceMap> = DEFAULT_G1_RACES,
 ): ImportResult {
   let parsed: unknown;
   try {
@@ -386,28 +284,11 @@ export function importBackupJson(
     };
   }
 
-  // Fallback: detect legacy desktop settings.json
-  const hasLegacyKeys =
-    "profiles" in obj ||
-    "g1_race_overrides" in obj ||
-    "active_exclude_profile" in obj ||
-    "use_race_bonus" in obj ||
-    "last_locale" in obj;
-
-  if (!hasLegacyKeys) {
-    throw new CodedError(
-      "err.backup.unknown_schema",
-      undefined,
-      "UmaCompatCalc のバックアップまたは settings.json 形式ではありません。",
-    );
-  }
-
-  const base = mode === "replace" ? normalizeUserStore(null) : currentStore;
-  const converted = convertLegacyDesktopSettings(obj, base, baseG1);
-  return {
-    ...converted,
-    sourceFormat: "legacy-desktop",
-  };
+  throw new CodedError(
+    "err.backup.unknown_schema",
+    undefined,
+    "UmaCompatCalc のバックアップファイル形式ではありません。",
+  );
 }
 
 // ============================================================================
@@ -889,7 +770,7 @@ export async function loadBackupTextViaFilePicker(): Promise<string | null> {
         multiple: false,
         types: [
           {
-            description: "UmaCompatCalc JSON Backup / settings.json",
+            description: "UmaCompatCalc JSON Backup",
             accept: { "application/json": [".json"] },
           },
         ],

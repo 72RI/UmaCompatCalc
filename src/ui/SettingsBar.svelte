@@ -3,7 +3,6 @@
   import { appBridge } from "../lib/appState.svelte";
   import { saveBackupViaFilePicker, type ThemeMode } from "../store";
 
-  let syncingSource = $state(false);
   let backupFileInput: HTMLInputElement | undefined = $state();
 
   async function onLocaleChange(nextLocale: LocaleCode): Promise<void> {
@@ -37,13 +36,8 @@
     try {
       const text = await file.text();
       const res = await appBridge.controller.importBackup(text, "merge");
-      const fmt =
-        res.sourceFormat === "legacy-desktop"
-          ? appBridge.tr("toast.backup_format_legacy")
-          : appBridge.tr("toast.backup_format_pwa");
       appBridge.pushToast(
         appBridge.tr("toast.backup_imported", {
-          format: fmt,
           profiles: res.importedProfiles,
           g1: res.importedG1Overrides,
         }),
@@ -53,40 +47,6 @@
     } catch (err) {
       appBridge.pushToast(appBridge.formatError(err), "error", 5000);
     }
-  }
-
-  async function onFetchLatestSource(): Promise<void> {
-    syncingSource = true;
-    try {
-      const outcome = await appBridge.controller.syncFromGitHubRaw();
-      if (!outcome.isUpdated) {
-        appBridge.pushToast(appBridge.tr("toast.source_up_to_date"), "info");
-      } else {
-        appBridge.pushToast(
-          appBridge.tr("toast.source_updated", {
-            count: appBridge.snap.characters.length,
-          }),
-          "success",
-        );
-        if (outcome.diff.addedCharacters.length > 0) {
-          appBridge.notifyNewCharacters(outcome.diff.addedCharacters);
-        }
-      }
-    } catch (err) {
-      appBridge.pushToast(appBridge.formatError(err), "error", 5000);
-    } finally {
-      syncingSource = false;
-    }
-  }
-
-  async function onRequestPersist(): Promise<void> {
-    const res = await appBridge.controller.requestPersistentStorage();
-    appBridge.pushToast(
-      res
-        ? appBridge.tr("toast.persist_granted")
-        : appBridge.tr("toast.persist_delegated"),
-      res ? "success" : "info",
-    );
   }
 </script>
 
@@ -106,7 +66,7 @@
     >
       <option value="">
         {appBridge.tr("settings.exclude_none", {
-          count: appBridge.snap.characters.length,
+          count: appBridge.snap.visibleCharacters.length,
         })}
       </option>
       {#each appBridge.snap.profiles as prof (prof.id)}
@@ -127,17 +87,22 @@
     <span>{appBridge.tr("menu.race_bonus")}</span>
   </label>
 
+  {#if appBridge.snap.locale !== "ja" && appBridge.snap.settings.showExcludeUntranslatedOption}
+    <label class="flex cursor-pointer items-center gap-1.5">
+      <input
+        type="checkbox"
+        checked={appBridge.snap.settings.excludeUntranslated}
+        onchange={(e) =>
+          appBridge.controller.setExcludeUntranslated(
+            e.currentTarget.checked,
+          )}
+        class="accent-cyan-600"
+      />
+      <span>{appBridge.tr("search.exclude_untranslated")}</span>
+    </label>
+  {/if}
+
   <div class="ml-auto flex flex-wrap items-center gap-1.5">
-    <button
-      type="button"
-      disabled={syncingSource}
-      class="rounded border border-slate-300 px-2 py-1 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
-      onclick={onFetchLatestSource}
-    >
-      {syncingSource
-        ? appBridge.tr("settings.checking_source")
-        : appBridge.tr("settings.check_source")}
-    </button>
     <button
       type="button"
       class="rounded border border-slate-300 px-2 py-1 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
@@ -152,15 +117,6 @@
     >
       {appBridge.tr("settings.import_json")}
     </button>
-    {#if appBridge.snap.persistence.persisted === false}
-      <button
-        type="button"
-        class="rounded border border-amber-500 px-2 py-1 text-amber-600 hover:bg-amber-50 dark:text-amber-400"
-        onclick={onRequestPersist}
-      >
-        {appBridge.tr("settings.persist_storage")}
-      </button>
-    {/if}
 
     <!-- Language -->
     <select

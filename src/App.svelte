@@ -29,6 +29,31 @@
   let helpTab = $state<HelpModalTabId | null>(null);
   let bootError = $state<string | null>(null);
   let initialQuery = $state<ShareableSearchState | null>(null);
+  let syncingSource = $state(false);
+
+  async function onFetchLatestSource(): Promise<void> {
+    syncingSource = true;
+    try {
+      const outcome = await appBridge.controller.syncFromGitHubRaw();
+      if (!outcome.isUpdated) {
+        appBridge.pushToast(appBridge.tr("toast.source_up_to_date"), "info");
+      } else {
+        appBridge.pushToast(
+          appBridge.tr("toast.source_updated", {
+            count: appBridge.snap.characters.length,
+          }),
+          "success",
+        );
+        if (outcome.diff.addedCharacters.length > 0) {
+          appBridge.notifyNewCharacters(outcome.diff.addedCharacters);
+        }
+      }
+    } catch (err) {
+      appBridge.pushToast(appBridge.formatError(err), "error", 5000);
+    } finally {
+      syncingSource = false;
+    }
+  }
 
   const showCharaEditorTab = $derived(
     appBridge.snap.locale !== "ja" &&
@@ -116,7 +141,7 @@
 
 <div class="mx-auto flex min-h-screen max-w-7xl flex-col gap-3 p-3 sm:p-4">
   <header class="flex flex-wrap items-center justify-between gap-2">
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2">
       <h1 class="text-lg font-extrabold tracking-tight text-cyan-700 dark:text-cyan-400">
         {appBridge.tr("app.title")}
       </h1>
@@ -127,6 +152,18 @@
             origin: appBridge.tr(`app.origin.${appBridge.snap.sourceMeta.origin}`),
           })}
         </span>
+        {#if appBridge.snap.initialized}
+          <button
+            type="button"
+            disabled={syncingSource}
+            class="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+            onclick={onFetchLatestSource}
+          >
+            {syncingSource
+              ? appBridge.tr("settings.checking_source")
+              : appBridge.tr("settings.check_source")}
+          </button>
+        {/if}
       {/if}
     </div>
 

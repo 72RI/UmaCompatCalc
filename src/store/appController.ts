@@ -58,6 +58,8 @@ export interface SourceMetaSnapshot {
 export interface AppSnapshot {
   initialized: boolean;
   characters: string[];
+  /** Characters visible in UI after applying the locale untranslated filter (without profile exclusion). */
+  visibleCharacters: string[];
   availableCharacters: string[];
   sourceMeta: SourceMetaSnapshot | null;
   persistence: PersistenceStatus;
@@ -136,6 +138,7 @@ export class AppController {
     return {
       initialized: this.initialized,
       characters: this.characters.slice(),
+      visibleCharacters: this.getVisibleCharacters(),
       availableCharacters: this.availableCharacters.slice(),
       sourceMeta: this.sourceMeta ? { ...this.sourceMeta } : null,
       persistence: { ...this.persistence },
@@ -244,6 +247,14 @@ export class AppController {
       this.store.settings.showExcludeUntranslatedOption &&
       this.store.settings.excludeUntranslated
     );
+  }
+
+  getVisibleCharacters(): string[] {
+    if (!this.isExcludeUntranslatedActive()) {
+      return this.characters.slice();
+    }
+    const loc = this.i18n.getLocale();
+    return this.characters.filter((c) => this.i18n.isCharaTranslated(c, loc));
   }
 
   private computeEffectiveExcluded(): { excluded: string[]; profileName: string | null } {
@@ -649,8 +660,10 @@ export class AppController {
     return count;
   }
 
-  getG1RegistrationProgress(): RegistrationProgress {
-    return this.g1Service.getRegistrationProgress(this.characters);
+  getG1RegistrationProgress(
+    targetCharacters: readonly string[] = this.characters,
+  ): RegistrationProgress {
+    return this.g1Service.getRegistrationProgress(targetCharacters);
   }
 
   getSamePeriodRaces(raceName: string): readonly string[] {
@@ -659,10 +672,6 @@ export class AppController {
 
   findG1PeriodConflicts(races: Iterable<string>): PeriodConflict[] {
     return this.g1Service.findPeriodConflicts(races);
-  }
-
-  exportEffectiveG1Json(): string {
-    return this.g1Service.exportEffectiveJson();
   }
 
   // ==========================================================================
@@ -693,7 +702,7 @@ export class AppController {
   }
 
   // ==========================================================================
-  // Portability (JSON Backup / Legacy settings.json / Compact Share Codes)
+  // Portability (JSON Backup / Compact Share Codes)
   // ==========================================================================
 
   exportBackup(): string {
@@ -704,7 +713,7 @@ export class AppController {
     jsonText: string,
     mode: "replace" | "merge" = "merge",
   ): Promise<ImportResult> {
-    const result = importBackupJson(jsonText, this.store, mode, DEFAULT_G1_RACES);
+    const result = importBackupJson(jsonText, this.store, mode);
     this.store = result.store;
     this.transientUseRaceBonus = null;
     this.i18n.setLocale(this.store.settings.locale);

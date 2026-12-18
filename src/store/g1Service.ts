@@ -189,16 +189,4 @@ export class G1RaceService {
     }
     return conflicts;
   }
-
-  /**
-   * Export full G1 races map as formatted JSON (useful for updating base default-g1.json).
-   */
-  exportEffectiveJson(): string {
-    const effective = this.getEffectiveRaceMap();
-    const sorted: Record<string, string[]> = {};
-    for (const key of Object.keys(effective).sort(compareCodePoint)) {
-      sorted[key] = normalizeRaces(effective[key]);
-    }
-    return JSON.stringify(sorted, null, 2) + "\n";
-  }
 }

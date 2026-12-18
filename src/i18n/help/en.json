@@ -93,12 +93,8 @@
             "detail": "Checks and fetches the latest affinity data. When new characters appear, you can add them directly to your exclusion profile from the notification."
           },
           {
-            "label": "Export JSON / Import JSON / Legacy",
-            "detail": "Backs up or restores all profiles, G1 edits, and settings. Legacy desktop settings.json files are automatically recognized and imported."
-          },
-          {
-            "label": "Persist Storage (HTTPS & supported browsers only)",
-            "detail": "Requests persistent storage permission so the browser will not automatically evict your saved data."
+            "label": "Export JSON / Import JSON",
+            "detail": "Backs up or restores all profiles, G1 edits, and settings."
           }
         ]
       }
@@ -216,10 +212,6 @@
           {
             "label": "Clear",
             "detail": "Unchecks all races for the current character (not saved until you click Save & Next)."
-          },
-          {
-            "label": "Export JSON",
-            "detail": "Exports the full merged G1 dataset (defaults + your edits) as a JSON file."
           },
           {
             "label": "Safe across app updates",

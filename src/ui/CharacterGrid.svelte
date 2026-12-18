@@ -12,6 +12,9 @@
   let keyword = $state("");
 
   const groups = $derived(groupCharactersByKana(characters));
+  const visibleSelectedCount = $derived(
+    characters.reduce((acc, c) => acc + (selected.has(c) ? 1 : 0), 0),
+  );
 
   const filteredGroups = $derived.by(() => {
     const kw = keyword.trim().toLowerCase();
@@ -106,7 +109,7 @@
     </button>
     <span class="ml-auto text-xs font-semibold text-cyan-700 dark:text-cyan-400">
       {appBridge.tr("grid.count_badge", {
-        count: selected.size,
+        count: visibleSelectedCount,
         total: characters.length,
       })}
     </span>
