@@ -59,6 +59,8 @@ export interface AppSnapshot {
   sourceMeta: SourceMetaSnapshot | null;
   persistence: PersistenceStatus;
   settings: AppSettings;
+  /** Active race-bonus flag (may reflect a non-persisted URL hash override without clobbering saved settings). */
+  effectiveUseRaceBonus: boolean;
   profiles: UserProfile[];
   activeExcludeProfileId: string | null;
   g1RaceOverrides: Record<string, string[]>;
@@ -96,6 +98,7 @@ export class AppController {
   readonly g1Service: G1RaceService;
 
   private store: UserStoreV1 = createDefaultUserStore();
+  private transientUseRaceBonus: boolean | null = null;
   private initialized = false;
   private characters: string[] = [];
   private availableCharacters: string[] = [];
@@ -136,6 +139,7 @@ export class AppController {
         ...this.store.settings,
         lastKnownCharacters: this.store.settings.lastKnownCharacters.slice(),
       },
+      effectiveUseRaceBonus: this.getEffectiveUseRaceBonus(),
       profiles: this.profileService.listProfiles().map((p) => ({
         ...p,
         characters: p.characters.slice(),
@@ -334,10 +338,25 @@ export class AppController {
     await this.persistAndEmit();
   }
 
+  getEffectiveUseRaceBonus(): boolean {
+    return this.transientUseRaceBonus ?? this.store.settings.useRaceBonus;
+  }
+
   async setUseRaceBonus(enabled: boolean): Promise<void> {
+    this.transientUseRaceBonus = null;
     this.store.settings.useRaceBonus = enabled;
     await this.engine.setUseRaceBonus(enabled);
     await this.persistAndEmit();
+  }
+
+  /**
+   * Temporarily override useRaceBonus for the current session (e.g. when opening a shared #q= URL)
+   * without overwriting the user's persisted setting in IndexedDB.
+   */
+  async applyTransientUseRaceBonus(enabled: boolean): Promise<void> {
+    this.transientUseRaceBonus = Boolean(enabled);
+    await this.engine.setUseRaceBonus(this.transientUseRaceBonus);
+    this.emit();
   }
 
   async setInstantSearch(enabled: boolean): Promise<void> {
@@ -610,6 +629,7 @@ export class AppController {
   ): Promise<ImportResult> {
     const result = importBackupJson(jsonText, this.store, mode, DEFAULT_G1_RACES);
     this.store = result.store;
+    this.transientUseRaceBonus = null;
     this.i18n.setLocale(this.store.settings.locale);
     this.i18n.setAllCharaOverrides(this.store.charaNameOverrides);
     await this.engine.setUseRaceBonus(this.store.settings.useRaceBonus);

@@ -19,8 +19,14 @@
 
   async function onExportBackup(): Promise<void> {
     const json = appBridge.controller.exportBackup();
-    await saveBackupViaFilePicker(json, "umacompatcalc-backup.json");
-    appBridge.pushToast(appBridge.tr("toast.backup_saved"), "success");
+    try {
+      const saved = await saveBackupViaFilePicker(json, "umacompatcalc-backup.json");
+      if (saved) {
+        appBridge.pushToast(appBridge.tr("toast.backup_saved"), "success");
+      }
+    } catch (err) {
+      appBridge.pushToast(appBridge.formatError(err), "error", 5000);
+    }
   }
 
   async function onImportBackupFile(e: Event): Promise<void> {
@@ -113,7 +119,7 @@
   <label class="flex cursor-pointer items-center gap-1.5">
     <input
       type="checkbox"
-      checked={appBridge.snap.settings.useRaceBonus}
+      checked={appBridge.snap.effectiveUseRaceBonus}
       onchange={(e) =>
         appBridge.controller.setUseRaceBonus(e.currentTarget.checked)}
       class="accent-cyan-600"

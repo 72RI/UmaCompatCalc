@@ -97,6 +97,7 @@
   // Lightbox detail state
   let detailResult = $state<SearchResult | null>(null);
   let detailBreakdown = $state<ScoreBreakdown | null>(null);
+  let detailSeq = 0;
 
   // Hydrate from URL hash if provided
   let appliedInitialQuery = false;
@@ -118,18 +119,24 @@
     if (typeof initialQuery.allowDuplicates === "boolean") {
       allowDuplicates = initialQuery.allowDuplicates;
     }
-    if (typeof initialQuery.maxResults === "number") {
+    if (
+      typeof initialQuery.maxResults === "number" &&
+      Number.isFinite(initialQuery.maxResults)
+    ) {
       const clamped = Math.max(MIN_RESULTS, Math.min(MAX_RESULTS, Math.floor(initialQuery.maxResults)));
       maxResults = clamped;
       maxResultsInput = String(clamped);
     }
-    if (typeof initialQuery.maxPerParent === "number") {
+    if (
+      typeof initialQuery.maxPerParent === "number" &&
+      Number.isFinite(initialQuery.maxPerParent)
+    ) {
       const clamped = Math.max(1, Math.min(maxResults, Math.floor(initialQuery.maxPerParent)));
       maxPerParent = clamped;
       maxPerParentInput = String(clamped);
     }
     if (typeof initialQuery.useRaceBonus === "boolean") {
-      void appBridge.controller.setUseRaceBonus(initialQuery.useRaceBonus);
+      void appBridge.controller.applyTransientUseRaceBonus(initialQuery.useRaceBonus);
     }
   });
 
@@ -171,7 +178,7 @@
     const currentAllowDup = allowDuplicates;
     const currentMpp = maxPerParent;
     const currentMaxRes = maxResults;
-    const currentUseRb = appBridge.snap.settings.useRaceBonus;
+    const currentUseRb = appBridge.snap.effectiveUseRaceBonus;
     void appBridge.snap.activeExcludeProfileId;
     void appBridge.snap.version;
 
@@ -272,15 +279,31 @@
     lastElapsedMs = null;
   }
 
+  function closeDetail(): void {
+    detailSeq++;
+    detailResult = null;
+    detailBreakdown = null;
+  }
+
+  function onDetailKeydown(e: KeyboardEvent): void {
+    if (e.key === "Escape" && detailResult) {
+      closeDetail();
+    }
+  }
+
   async function openDetail(res: SearchResult): Promise<void> {
+    const reqSeq = ++detailSeq;
     detailResult = res;
     detailBreakdown = null;
     try {
-      detailBreakdown = await appBridge.controller.calculateBreakdown(
+      const bd = await appBridge.controller.calculateBreakdown(
         $state.snapshot(res.assignment),
-        appBridge.snap.settings.useRaceBonus,
+        appBridge.snap.effectiveUseRaceBonus,
       );
+      if (reqSeq !== detailSeq) return;
+      detailBreakdown = bd;
     } catch {
+      if (reqSeq !== detailSeq) return;
       detailBreakdown = null;
     }
   }
@@ -290,7 +313,7 @@
     rootChar = v1;
     domainSlots = {};
     fixedSlots = { 2: v2, 3: v3, 4: v4, 5: v5, 6: v6, 7: v7 };
-    detailResult = null;
+    closeDetail();
     appBridge.pushToast(appBridge.tr("toast.board_loaded"), "info", 2000);
   }
 
@@ -302,7 +325,7 @@
       allowDuplicates,
       maxPerParent,
       maxResults,
-      useRaceBonus: appBridge.snap.settings.useRaceBonus,
+      useRaceBonus: appBridge.snap.effectiveUseRaceBonus,
     });
     const url = `${window.location.origin}${window.location.pathname}${hash}`;
     const ok = await copyTextToClipboard(url);
@@ -353,6 +376,8 @@
     { role: "search.role_grandparent", nodeId: 7, cell: "3,2" },
   ];
 </script>
+
+<svelte:window onkeydown={onDetailKeydown} />
 
 <div class="flex flex-col gap-4">
   <!-- Minimal 7-node inheritance board -->
@@ -606,6 +631,14 @@
     class="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-4"
     role="dialog"
     aria-modal="true"
+    tabindex="-1"
+    aria-label={appBridge.tr("lightbox.title_detail", {
+      title: appBridge.trChara(res.assignment[0]),
+    })}
+    onkeydown={onDetailKeydown}
+    onclick={(e) => {
+      if (e.target === e.currentTarget) closeDetail();
+    }}
   >
     <div class="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
       <div class="mb-3 flex items-center justify-between border-b border-slate-200 pb-2 dark:border-slate-800">
@@ -615,7 +648,8 @@
         <button
           type="button"
           class="text-sm opacity-70 hover:opacity-100"
-          onclick={() => (detailResult = null)}
+          aria-label={appBridge.tr("lightbox.close")}
+          onclick={closeDetail}
         >
           ✕
         </button>
@@ -704,7 +738,7 @@
         <button
           type="button"
           class="rounded bg-slate-800 px-4 py-1.5 text-xs font-semibold text-white hover:bg-slate-700"
-          onclick={() => (detailResult = null)}
+          onclick={closeDetail}
         >
           {appBridge.tr("lightbox.close")}
         </button>

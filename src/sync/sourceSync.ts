@@ -56,6 +56,13 @@ export async function computeContentHash(text: string): Promise<string> {
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
+function isIsoTimestampNewer(candidate?: string, baseline?: string): boolean {
+  if (!candidate || !baseline) return false;
+  const tCand = Date.parse(candidate);
+  const tBase = Date.parse(baseline);
+  return Number.isFinite(tCand) && Number.isFinite(tBase) && tCand > tBase;
+}
+
 export class SourceSyncService {
   private readonly baseDataUrl: string;
 
@@ -73,7 +80,16 @@ export class SourceSyncService {
    * gracefully falling back to IndexedDB cache when offline.
    */
   async loadInitialSource(): Promise<SyncOutcome> {
-    const cached = await this.storage.loadCachedSource();
+    let cached = await this.storage.loadCachedSource();
+    if (cached) {
+      try {
+        parseSourceKt(cached.content);
+      } catch {
+        // Recover automatically from corrupted IndexedDB/localStorage cache
+        await this.storage.clearCachedSource();
+        cached = null;
+      }
+    }
 
     // Try reading bundled version metadata + source from our own origin / Service Worker
     let bundledMeta: BundledVersionMeta | null = null;
@@ -88,13 +104,14 @@ export class SourceSyncService {
       // Offline or unreachable
     }
 
-    // If cached already exists and came from manual/raw-github or matches bundled sha, prefer cached when meta didn't advance
+    // Fetch bundled source when cache is absent, when Tier-1 sha advanced, or when bundled
+    // updatedAt is strictly newer than a previous raw-github/manual cache.
     const shouldFetchBundled =
       !cached ||
       (bundledMeta !== null &&
-        cached.origin !== "raw-github" &&
-        cached.origin !== "manual-file" &&
-        bundledMeta.sha !== cached.sha);
+        bundledMeta.sha !== cached.sha &&
+        ((cached.origin !== "raw-github" && cached.origin !== "manual-file") ||
+          isIsoTimestampNewer(bundledMeta.updatedAt, cached.updatedAt)));
 
     if (!shouldFetchBundled && cached) {
       return {
@@ -106,7 +123,9 @@ export class SourceSyncService {
     }
 
     try {
-      const srcRes = await this.fetchFn(`${this.baseDataUrl}/source.kt`);
+      const srcRes = await this.fetchFn(`${this.baseDataUrl}/source.kt`, {
+        cache: "no-cache",
+      });
       if (!srcRes.ok) {
         throw new Error(`HTTP ${srcRes.status}`);
       }

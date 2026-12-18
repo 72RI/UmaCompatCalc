@@ -326,4 +326,113 @@ describe("CompatibilitySearcher - Python 3.15 Golden Parity", () => {
       }
     }
   });
+
+  it("deduplicates mirrored parent pairs on single-side domain restrictions and enforces maxPerParent", () => {
+    const canonTreeKey = (a: readonly string[]): string => {
+      const lG = [a[3], a[4]].sort().join(",");
+      const rG = [a[5], a[6]].sort().join(",");
+      const left = `${a[1]}(${lG})`;
+      const right = `${a[2]}(${rG})`;
+      return left < right ? `${left}|${right}` : `${right}|${left}`;
+    };
+
+    // 1. Single-side Parent 1 restriction (slot 2 only) with maxPerParent=1
+    const domP1 = [
+      "オグリキャップ",
+      "スペシャルウィーク",
+      "コパノリッキー",
+      "ワンダーアキュート",
+    ];
+    const resP1 = searcher.searchPuzzlePath({
+      rootCharacter: "ホッコータルマエ",
+      domainNodes: { 2: domP1 },
+      allowDuplicates: false,
+      maxResults: 20,
+      maxPerParent: 1,
+      useRaceBonus: true,
+    });
+    expect(resP1.length).toBe(20);
+    const seenTrees1 = new Set<string>();
+    const pairCounts1 = new Map<string, number>();
+    for (let i = 0; i < resP1.length; i++) {
+      const r = resP1[i];
+      if (i > 0) expect(resP1[i - 1].score).toBeGreaterThanOrEqual(r.score);
+      expect(domP1).toContain(r.assignment[1]);
+      expect(new Set(r.assignment).size).toBe(7);
+      const tKey = canonTreeKey(r.assignment);
+      expect(seenTrees1.has(tKey), `duplicate tree: ${tKey}`).toBe(false);
+      seenTrees1.add(tKey);
+      const pKey = [r.assignment[1], r.assignment[2]].sort().join("|");
+      const nextCount = (pairCounts1.get(pKey) ?? 0) + 1;
+      expect(nextCount, `maxPerParent=1 exceeded for ${pKey}`).toBeLessThanOrEqual(1);
+      pairCounts1.set(pKey, nextCount);
+      expect(searcher.calculateTreeBreakdown(r.assignment, true).total).toBe(r.score);
+    }
+
+    // 2. Single-side Grand 1 restriction (slot 4 only) with maxPerParent=2
+    const domG1 = ["アグネスデジタル", "エスポワールシチー", "フリオーソ"];
+    const resG1 = searcher.searchPuzzlePath({
+      rootCharacter: "ホッコータルマエ",
+      domainNodes: { 4: domG1 },
+      allowDuplicates: false,
+      maxResults: 20,
+      maxPerParent: 2,
+      useRaceBonus: false,
+    });
+    expect(resG1.length).toBe(20);
+    const seenTrees2 = new Set<string>();
+    const pairCounts2 = new Map<string, number>();
+    for (let i = 0; i < resG1.length; i++) {
+      const r = resG1[i];
+      if (i > 0) expect(resG1[i - 1].score).toBeGreaterThanOrEqual(r.score);
+      expect(domG1).toContain(r.assignment[3]);
+      const tKey = canonTreeKey(r.assignment);
+      expect(seenTrees2.has(tKey), `duplicate tree: ${tKey}`).toBe(false);
+      seenTrees2.add(tKey);
+      const pKey = [r.assignment[1], r.assignment[2]].sort().join("|");
+      const nextCount = (pairCounts2.get(pKey) ?? 0) + 1;
+      expect(nextCount, `maxPerParent=2 exceeded for ${pKey}`).toBeLessThanOrEqual(2);
+      pairCounts2.set(pKey, nextCount);
+      expect(searcher.calculateTreeBreakdown(r.assignment, false).total).toBe(r.score);
+    }
+  });
+
+  it("preserves exact user-fixed slot positions without leftFirst or grandparent rank swapping", () => {
+    // Low-rank char fixed in Parent 2 (slot 3), high-rank char in Grand 2 (slot 5), low-rank in Grand 4 (slot 7)
+    const res = searcher.searchPuzzlePath({
+      rootCharacter: "ホッコータルマエ",
+      partialNodes: {
+        3: "アイネスフウジン",
+        5: "ワンダーアキュート",
+        7: "アグネスデジタル",
+      },
+      allowDuplicates: false,
+      maxResults: 10,
+      maxPerParent: 2,
+      useRaceBonus: true,
+    });
+    expect(res.length).toBe(10);
+    for (const r of res) {
+      expect(r.assignment[2]).toBe("アイネスフウジン");
+      expect(r.assignment[4]).toBe("ワンダーアキュート");
+      expect(r.assignment[6]).toBe("アグネスデジタル");
+      expect(new Set(r.assignment).size).toBe(7);
+      expect(searcher.calculateTreeBreakdown(r.assignment, true).total).toBe(r.score);
+    }
+
+    // High-rank char fixed in Parent 1 (slot 2) must stay in Parent 1
+    const resP1High = searcher.searchPuzzlePath({
+      rootCharacter: "ホッコータルマエ",
+      partialNodes: { 2: "ワンダーアキュート" },
+      allowDuplicates: false,
+      maxResults: 10,
+      maxPerParent: 1,
+      useRaceBonus: false,
+    });
+    expect(resP1High.length).toBe(10);
+    for (const r of resP1High) {
+      expect(r.assignment[1]).toBe("ワンダーアキュート");
+      expect(searcher.calculateTreeBreakdown(r.assignment, false).total).toBe(r.score);
+    }
+  });
 });
