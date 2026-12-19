@@ -544,7 +544,7 @@ export function decodeProfileShareCode(
     throw new CodedError(
       "err.share.invalid_format",
       undefined,
-      "共有コードの形式が正しくありません（UMA01...）。",
+      "共有コードの形式が正しくありません（UMA...）。",
     );
   }
 

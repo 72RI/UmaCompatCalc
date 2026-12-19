@@ -137,7 +137,7 @@
           {
             "goal": "Transfer profiles between PC and phone or share with others",
             "steps": [
-              "Sender: Click \"Copy Share Code\" to copy a compact UMA01... code (up to ~40 chars). Only the character checklist is encoded—profile names are not included.",
+              "Sender: Click \"Copy Share Code\" to copy a compact UMA... code (up to ~40 chars). Only the character checklist is encoded—profile names are not included.",
               "Receiver: Paste the code and choose \"Apply to Current\" (overwrites the selected profile—ideal for syncing your own devices without duplicates) or \"Import as New\" (prompts for a new profile name)."
             ]
           }
