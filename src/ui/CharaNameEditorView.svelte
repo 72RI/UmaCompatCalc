@@ -140,9 +140,13 @@
 
   async function onResetAll(): Promise<void> {
     if (!currentNonJaLocale || totalLocaleOverrides === 0) return;
-    const ok = window.confirm(
-      appBridge.tr("chara_editor.reset_all_confirm", { count: totalLocaleOverrides }),
-    );
+    const ok = await appBridge.confirm({
+      title: appBridge.tr("chara_editor.reset_all"),
+      message: appBridge.tr("chara_editor.reset_all_confirm", {
+        count: totalLocaleOverrides,
+      }),
+      tone: "danger",
+    });
     if (!ok) return;
     const count = await appBridge.controller.resetLocaleCharaNameOverrides(
       currentNonJaLocale,

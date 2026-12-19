@@ -40,6 +40,7 @@
   });
 
   function onKeydown(e: KeyboardEvent): void {
+    if (appBridge.activeDialog) return;
     if (e.key === "Escape") {
       onClose();
     }
@@ -80,9 +81,11 @@
       appBridge.pushToast(appBridge.tr("slot.warn_empty_save"), "warning");
       return;
     }
-    const name = window.prompt(
-      `${appBridge.tr("slot.save_new_prompt")}${appBridge.tr("common.max_chars_hint", { max: MAX_PROFILE_NAME_LENGTH })}`,
-    );
+    const name = await appBridge.prompt({
+      title: appBridge.tr("slot.save_as_profile"),
+      message: `${appBridge.tr("slot.save_new_prompt")}${appBridge.tr("common.max_chars_hint", { max: MAX_PROFILE_NAME_LENGTH })}`,
+      maxLength: MAX_PROFILE_NAME_LENGTH,
+    });
     if (!name || !name.trim()) return;
     try {
       const created = await appBridge.controller.createProfile(

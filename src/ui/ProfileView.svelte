@@ -44,9 +44,11 @@
   });
 
   async function onNewProfile(): Promise<void> {
-    const name = window.prompt(
-      `${appBridge.tr("profile.new_prompt")}${appBridge.tr("common.max_chars_hint", { max: MAX_PROFILE_NAME_LENGTH })}`,
-    );
+    const name = await appBridge.prompt({
+      title: appBridge.tr("profile.new"),
+      message: `${appBridge.tr("profile.new_prompt")}${appBridge.tr("common.max_chars_hint", { max: MAX_PROFILE_NAME_LENGTH })}`,
+      maxLength: MAX_PROFILE_NAME_LENGTH,
+    });
     if (!name || !name.trim()) return;
     try {
       const created = await appBridge.controller.createProfile(name.trim());
@@ -62,10 +64,12 @@
 
   async function onRenameProfile(): Promise<void> {
     if (!activeProfile) return;
-    const newName = window.prompt(
-      `${appBridge.tr("profile.rename_prompt")}${appBridge.tr("common.max_chars_hint", { max: MAX_PROFILE_NAME_LENGTH })}`,
-      activeProfile.name,
-    );
+    const newName = await appBridge.prompt({
+      title: appBridge.tr("profile.rename"),
+      message: `${appBridge.tr("profile.rename_prompt")}${appBridge.tr("common.max_chars_hint", { max: MAX_PROFILE_NAME_LENGTH })}`,
+      defaultValue: activeProfile.name,
+      maxLength: MAX_PROFILE_NAME_LENGTH,
+    });
     if (!newName || !newName.trim() || newName.trim() === activeProfile.name) return;
     try {
       const oldName = activeProfile.name;
@@ -95,7 +99,13 @@
 
   async function onDeleteProfile(): Promise<void> {
     if (!activeProfile) return;
-    if (!window.confirm(appBridge.tr("profile.delete_body", { name: activeProfile.name }))) {
+    const ok = await appBridge.confirm({
+      title: appBridge.tr("profile.delete"),
+      message: appBridge.tr("profile.delete_body", { name: activeProfile.name }),
+      confirmLabel: appBridge.tr("profile.delete"),
+      tone: "danger",
+    });
+    if (!ok) {
       return;
     }
     const name = activeProfile.name;
@@ -178,10 +188,12 @@
       // Validate code before prompting for a name
       appBridge.controller.decodeProfileShareCode(shareInput.trim());
       const defaultShared = appBridge.tr("profile.default_shared_name");
-      const name = window.prompt(
-        `${appBridge.tr("profile.import_new_prompt")}${appBridge.tr("common.max_chars_hint", { max: MAX_PROFILE_NAME_LENGTH })}`,
-        defaultShared,
-      );
+      const name = await appBridge.prompt({
+        title: appBridge.tr("profile.import_share_new"),
+        message: `${appBridge.tr("profile.import_new_prompt")}${appBridge.tr("common.max_chars_hint", { max: MAX_PROFILE_NAME_LENGTH })}`,
+        defaultValue: defaultShared,
+        maxLength: MAX_PROFILE_NAME_LENGTH,
+      });
       if (name === null) return;
       const { profile: created, unknownIdCount } =
         await appBridge.controller.importProfileShareCode(

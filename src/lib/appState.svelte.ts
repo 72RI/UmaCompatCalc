@@ -55,6 +55,48 @@ export interface ToastItem {
   actions?: ToastAction[];
 }
 
+export interface ConfirmDialogOptions {
+  message: string;
+  title?: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  tone?: "primary" | "danger";
+}
+
+export interface PromptDialogOptions {
+  message: string;
+  title?: string;
+  defaultValue?: string;
+  placeholder?: string;
+  maxLength?: number;
+  confirmLabel?: string;
+  cancelLabel?: string;
+}
+
+export type ActiveDialogState =
+  | {
+      id: number;
+      kind: "confirm";
+      title?: string;
+      message: string;
+      confirmLabel?: string;
+      cancelLabel?: string;
+      tone: "primary" | "danger";
+      resolve: (confirmed: boolean) => void;
+    }
+  | {
+      id: number;
+      kind: "prompt";
+      title?: string;
+      message: string;
+      defaultValue: string;
+      placeholder?: string;
+      maxLength?: number;
+      confirmLabel?: string;
+      cancelLabel?: string;
+      resolve: (value: string | null) => void;
+    };
+
 class ReactiveAppBridge {
   private readonly initialUrlLocale = detectInitialUrlLocale();
   readonly controller = new AppController({
@@ -63,12 +105,15 @@ class ReactiveAppBridge {
   });
   snap = $state<AppSnapshot>(this.controller.getSnapshot());
   toasts = $state<ToastItem[]>([]);
+  activeDialog = $state<ActiveDialogState | null>(null);
   pwaNeedRefresh = $state(false);
   pwaOfflineReady = $state(false);
   /** Session-only Danger Zone flag (Toggle 3): resets to false on page reload or when Tab 4 / non-ja is disabled. */
   allowEditExistingCharaNames = $state(false);
 
   private nextToastId = 1;
+  private nextDialogId = 1;
+  private dialogQueue: ActiveDialogState[] = [];
   private updateSWFn: ((reloadPage?: boolean) => Promise<void>) | null = null;
   private unsubscribeController: (() => void) | null = null;
   private mediaQuery: MediaQueryList | null = null;
@@ -263,6 +308,61 @@ class ReactiveAppBridge {
     this.toasts = this.toasts.filter((t) => t.id !== id);
   }
 
+  private enqueueDialog(dialog: ActiveDialogState): void {
+    if (!this.activeDialog) {
+      this.activeDialog = dialog;
+    } else {
+      this.dialogQueue.push(dialog);
+    }
+  }
+
+  confirm(options: string | ConfirmDialogOptions): Promise<boolean> {
+    const normalized: ConfirmDialogOptions =
+      typeof options === "string" ? { message: options } : options;
+    return new Promise<boolean>((resolve) => {
+      this.enqueueDialog({
+        id: this.nextDialogId++,
+        kind: "confirm",
+        title: normalized.title,
+        message: normalized.message,
+        confirmLabel: normalized.confirmLabel,
+        cancelLabel: normalized.cancelLabel,
+        tone: normalized.tone ?? "primary",
+        resolve,
+      });
+    });
+  }
+
+  prompt(options: string | PromptDialogOptions): Promise<string | null> {
+    const normalized: PromptDialogOptions =
+      typeof options === "string" ? { message: options } : options;
+    return new Promise<string | null>((resolve) => {
+      this.enqueueDialog({
+        id: this.nextDialogId++,
+        kind: "prompt",
+        title: normalized.title,
+        message: normalized.message,
+        defaultValue: normalized.defaultValue ?? "",
+        placeholder: normalized.placeholder,
+        maxLength: normalized.maxLength,
+        confirmLabel: normalized.confirmLabel,
+        cancelLabel: normalized.cancelLabel,
+        resolve,
+      });
+    });
+  }
+
+  resolveActiveDialog(result: boolean | string | null): void {
+    const current = this.activeDialog;
+    if (!current) return;
+    this.activeDialog = this.dialogQueue.shift() ?? null;
+    if (current.kind === "confirm") {
+      current.resolve(Boolean(result));
+    } else {
+      current.resolve(typeof result === "string" ? result : null);
+    }
+  }
+
   async setLocale(locale: LocaleCode): Promise<void> {
     await this.controller.setLocale(locale);
     this.syncUrlToLocale(this.snap.locale);
@@ -341,6 +441,15 @@ class ReactiveAppBridge {
   }
 
   dispose(): void {
+    const pending: ActiveDialogState[] = [];
+    if (this.activeDialog) pending.push(this.activeDialog);
+    pending.push(...this.dialogQueue);
+    this.activeDialog = null;
+    this.dialogQueue = [];
+    for (const dlg of pending) {
+      if (dlg.kind === "confirm") dlg.resolve(false);
+      else dlg.resolve(null);
+    }
     this.unsubscribeController?.();
     this.controller.dispose();
   }

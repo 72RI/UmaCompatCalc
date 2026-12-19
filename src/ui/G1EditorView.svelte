@@ -59,9 +59,12 @@
   async function onSaveAndNext(): Promise<void> {
     if (!targetChara) return;
     if (selectedRaces.size === 0) {
-      const ok = window.confirm(
-        appBridge.tr("g1.confirm_empty_body", { chara: appBridge.trChara(targetChara) }),
-      );
+      const ok = await appBridge.confirm({
+        title: appBridge.tr("g1.save_next"),
+        message: appBridge.tr("g1.confirm_empty_body", {
+          chara: appBridge.trChara(targetChara),
+        }),
+      });
       if (!ok) return;
     }
     const savedChar = targetChara;

@@ -14,6 +14,7 @@
     type ShareableSearchState,
   } from "./store";
   import CharaNameEditorView from "./ui/CharaNameEditorView.svelte";
+  import DialogHost from "./ui/DialogHost.svelte";
   import G1EditorView from "./ui/G1EditorView.svelte";
   import HelpModal from "./ui/HelpModal.svelte";
   import ProfileView from "./ui/ProfileView.svelte";
@@ -301,6 +302,7 @@
 </div>
 
 <ToastHost />
+<DialogHost />
 
 {#if showHelp}
   <HelpModal
