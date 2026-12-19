@@ -8,6 +8,7 @@ import {
   getKanaRow,
   groupCharactersByKana,
   PRESET_PROFILE_KEYS,
+  PRESET_PROFILES,
 } from "../src/data";
 import { EngineClient } from "../src/engine";
 import { CodedError, I18nService } from "../src/i18n";
@@ -1225,6 +1226,65 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
     );
     expect(Object.keys(safeImport.store.profiles)).toEqual(["user-1"]);
     expect(safeImport.store.activeExcludeProfileId).toBeNull();
+
+    ctrl.dispose();
+  });
+
+  it("hides pre-registered preset characters until Source.kt includes them and auto-activates on sync", async () => {
+    const pendingChar = "先行登録ダートウマ娘";
+    const customPresets = PRESET_PROFILES.map((p) =>
+      p.id === "preset:dirt_a"
+        ? { ...p, characters: [...p.characters, pendingChar].sort() }
+        : p,
+    );
+
+    const ctrl = new AppController({
+      storage: new StorageAdapter(`test-preset-pending-${Date.now()}-${Math.random()}`),
+      engine: new EngineClient(false),
+      fetchFn: makeMockFetch(),
+      presetProfiles: customPresets,
+    });
+    await ctrl.bootstrap();
+
+    // 1. Before Source.kt includes pendingChar: completely hidden across snapshot, domain, duplicate, share code
+    const dirtBefore = ctrl
+      .getSnapshot()
+      .presetProfiles.find((p) => p.id === "preset:dirt_a")!;
+    expect(dirtBefore.characters.length).toBe(13);
+    expect(dirtBefore.characters).not.toContain(pendingChar);
+
+    expect(
+      ctrl.resolveSlotDomain({ type: "profile", profileId: "preset:dirt_a", inverted: false }),
+    ).not.toContain(pendingChar);
+
+    const dupBefore = await ctrl.duplicateProfile("preset:dirt_a");
+    expect(dupBefore.characters).not.toContain(pendingChar);
+
+    const codeBefore = ctrl.encodeProfileShareCode("preset:dirt_a");
+    expect(ctrl.decodeProfileShareCode(codeBefore).characters).not.toContain(pendingChar);
+
+    // 2. As soon as Source.kt adds pendingChar, presets automatically activate it with no rebuild needed
+    const updatedSource = sourceKt.replace(
+      'const val chara: String = """',
+      `const val chara: String = """\n${pendingChar}:101,201`,
+    );
+    await ctrl.importManualSourceText(updatedSource);
+
+    const dirtAfter = ctrl
+      .getSnapshot()
+      .presetProfiles.find((p) => p.id === "preset:dirt_a")!;
+    expect(dirtAfter.characters.length).toBe(14);
+    expect(dirtAfter.characters).toContain(pendingChar);
+
+    expect(
+      ctrl.resolveSlotDomain({ type: "profile", profileId: "preset:dirt_a", inverted: false }),
+    ).toContain(pendingChar);
+
+    const dupAfter = await ctrl.duplicateProfile("preset:dirt_a");
+    expect(dupAfter.characters).toContain(pendingChar);
+
+    const codeAfter = ctrl.encodeProfileShareCode("preset:dirt_a");
+    expect(ctrl.decodeProfileShareCode(codeAfter).characters).toContain(pendingChar);
 
     ctrl.dispose();
   });

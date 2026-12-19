@@ -7,7 +7,6 @@
 import {
   CHARACTER_ID_LEDGER,
   DEFAULT_G1_RACES,
-  getPresetProfile,
   PRESET_PROFILES,
   type PresetProfile,
 } from "../data";
@@ -101,6 +100,7 @@ export interface AppControllerOptions {
   baseDataUrl?: string;
   initialLocale?: LocaleCode;
   nowFn?: () => number;
+  presetProfiles?: readonly PresetProfile[];
 }
 
 export const SOURCE_SYNC_COOLDOWN_MS = 60_000;
@@ -115,6 +115,8 @@ export class AppController {
   readonly g1Service: G1RaceService;
 
   private readonly nowFn: () => number;
+  private readonly rawPresetProfiles: readonly PresetProfile[];
+  private readonly rawPresetById: ReadonlyMap<string, PresetProfile>;
   private store: UserStoreV1 = createDefaultUserStore();
   private transientUseRaceBonus: boolean | null = null;
   private initialized = false;
@@ -130,6 +132,8 @@ export class AppController {
 
   constructor(options: AppControllerOptions = {}) {
     this.nowFn = options.nowFn ?? (() => Date.now());
+    this.rawPresetProfiles = options.presetProfiles ?? PRESET_PROFILES;
+    this.rawPresetById = new Map(this.rawPresetProfiles.map((p) => [p.id, p]));
     this.storage = options.storage ?? new StorageAdapter();
     this.engine = options.engine ?? new EngineClient(true);
     this.i18n = new I18nService(options.initialLocale);
@@ -138,8 +142,35 @@ export class AppController {
       options.fetchFn,
       options.baseDataUrl,
     );
-    this.profileService = new ProfileService(() => this.store);
+    this.profileService = new ProfileService(() => this.store, this.rawPresetById);
     this.g1Service = new G1RaceService(() => this.store, DEFAULT_G1_RACES);
+  }
+
+  private getEffectivePresetProfile(id: string): PresetProfile | undefined {
+    const preset = this.rawPresetById.get(id);
+    if (!preset) return undefined;
+    if (this.characters.length === 0) {
+      return { ...preset, characters: preset.characters.slice() };
+    }
+    const activeSet = new Set(this.characters);
+    return {
+      ...preset,
+      characters: preset.characters.filter((c) => activeSet.has(c)),
+    };
+  }
+
+  private getEffectivePresetProfiles(): PresetProfile[] {
+    if (this.characters.length === 0) {
+      return this.rawPresetProfiles.map((p) => ({
+        ...p,
+        characters: p.characters.slice(),
+      }));
+    }
+    const activeSet = new Set(this.characters);
+    return this.rawPresetProfiles.map((p) => ({
+      ...p,
+      characters: p.characters.filter((c) => activeSet.has(c)),
+    }));
   }
 
   subscribe(listener: (snap: AppSnapshot) => void): () => void {
@@ -166,7 +197,7 @@ export class AppController {
         ...p,
         characters: p.characters.slice(),
       })),
-      presetProfiles: PRESET_PROFILES,
+      presetProfiles: this.getEffectivePresetProfiles(),
       activeExcludeProfileId: this.store.activeExcludeProfileId,
       g1RaceOverrides: Object.fromEntries(
         Object.entries(this.store.g1RaceOverrides).map(([k, v]) => [k, v.slice()]),
@@ -655,13 +686,13 @@ export class AppController {
   getProfileDisplayName(id: string): string | null {
     const userProf = this.profileService.getProfile(id);
     if (userProf) return userProf.name;
-    const preset = getPresetProfile(id);
+    const preset = this.rawPresetById.get(id);
     if (preset) return this.i18n.tr(preset.i18nKey);
     return null;
   }
 
   async duplicateProfile(id: string, newName?: string): Promise<UserProfile> {
-    const preset = getPresetProfile(id);
+    const preset = this.getEffectivePresetProfile(id);
     if (preset) {
       const baseName = newName !== undefined ? newName : this.i18n.tr(preset.i18nKey);
       const targetName =
@@ -811,7 +842,8 @@ export class AppController {
 
   encodeProfileShareCode(profileId: string): string {
     const prof =
-      this.profileService.getProfile(profileId) ?? getPresetProfile(profileId);
+      this.profileService.getProfile(profileId) ??
+      this.getEffectivePresetProfile(profileId);
     if (!prof) {
       throw new CodedError(
         "err.profile.not_found",

@@ -1,6 +1,6 @@
 /** Character profile CRUD, global exclusion, and slot domain resolution. */
 
-import { getPresetProfile } from "../data";
+import { PRESET_PROFILE_BY_ID, type PresetProfile } from "../data";
 import { compareCodePoint } from "../engine/bitset";
 import { CodedError } from "../i18n";
 import {
@@ -29,7 +29,10 @@ function normalizeCharList(chars: Iterable<string>): string[] {
 }
 
 export class ProfileService {
-  constructor(private readonly getStore: () => UserStoreV1) {}
+  constructor(
+    private readonly getStore: () => UserStoreV1,
+    private readonly presetProfilesById: ReadonlyMap<string, PresetProfile> = PRESET_PROFILE_BY_ID,
+  ) {}
 
   listProfiles(): UserProfile[] {
     return Object.values(this.getStore().profiles);
@@ -226,7 +229,8 @@ export class ProfileService {
       return availableCharacters.filter((c) => selectedSet.has(c));
     }
     const profile =
-      this.getStore().profiles[spec.profileId] ?? getPresetProfile(spec.profileId);
+      this.getStore().profiles[spec.profileId] ??
+      this.presetProfilesById.get(spec.profileId);
     if (!profile) return [];
     const profSet = new Set(profile.characters);
     if (spec.inverted) {

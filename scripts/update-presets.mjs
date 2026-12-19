@@ -21,6 +21,8 @@
  *   npm run preset:update -- "キャラ名" 芝 中距離 先行 差し
  *   npm run preset:update -- --add "キャラ名" ダート
  *   npm run preset:update -- --remove "キャラ名" マイル
+ *   npm run preset:update -- --pending "未反映新キャラ" AG GCAB DAAG
+ *   npm run preset:update -- --rename "旧表記" "Source.kt正式名"
  *   npm run preset:update -- --interactive
  */
 
@@ -31,7 +33,9 @@ import { stdin as input, stdout as output } from "node:process";
 
 const SOURCE_PATH = resolve(process.cwd(), "public/data/source.kt");
 const PRESETS_PATH = resolve(process.cwd(), "src/data/preset-profiles.json");
+const OFFICIAL_DICT_PATH = resolve(process.cwd(), "src/i18n/locales/en.json");
 const CHARA_PATTERN = /const\s+val\s+chara\s*:\s*String\s*=\s*"""([\s\S]*?)"""/;
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F]/;
 
 const PRESET_DEFS = [
   {
@@ -130,6 +134,29 @@ function parseSourceCharacters() {
   }
   names.sort(compareCodePoint);
   return names;
+}
+
+function loadOfficialCharaDict() {
+  if (!existsSync(OFFICIAL_DICT_PATH)) return new Set();
+  try {
+    const parsed = JSON.parse(readFileSync(OFFICIAL_DICT_PATH, "utf-8"));
+    const charaMap = parsed?.data?.chara;
+    if (!charaMap || typeof charaMap !== "object") return new Set();
+    return new Set(Object.keys(charaMap).map((k) => k.trim()).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
+function validateCharaName(raw) {
+  const clean = (raw ?? "").trim();
+  if (!clean) {
+    throw new Error("キャラ名が空です。");
+  }
+  if (CONTROL_CHAR_PATTERN.test(clean)) {
+    throw new Error("キャラ名に制御文字は使用できません。");
+  }
+  return clean;
 }
 
 function loadPresets() {
@@ -243,6 +270,20 @@ function applyCharacterUpdate(presets, chara, targetKeys, opMode) {
   return { before: Array.from(before), after, added, removed };
 }
 
+function renameCharacterAcrossPresets(presets, oldName, newName) {
+  const affected = [];
+  for (const def of PRESET_DEFS) {
+    const set = new Set(presets[def.key]);
+    if (set.has(oldName)) {
+      set.delete(oldName);
+      set.add(newName);
+      presets[def.key] = Array.from(set).sort(compareCodePoint);
+      affected.push(def.key);
+    }
+  }
+  return affected;
+}
+
 function findIncompleteCharacters(sourceChars, presets) {
   const byCategory = {
     surface: PRESET_DEFS.filter((d) => d.category === "surface").map((d) => d.key),
@@ -262,14 +303,17 @@ function findIncompleteCharacters(sourceChars, presets) {
   }
 
   const sourceSet = new Set(sourceChars);
-  const orphans = new Set();
+  const pendingSet = new Set();
   for (const def of PRESET_DEFS) {
     for (const chara of presets[def.key]) {
-      if (!sourceSet.has(chara)) orphans.add(chara);
+      if (!sourceSet.has(chara)) pendingSet.add(chara);
     }
   }
+  const pending = Array.from(pendingSet)
+    .sort(compareCodePoint)
+    .map((chara) => ({ chara, keys: getCharacterPresets(presets, chara) }));
 
-  return { incomplete, orphans: Array.from(orphans).sort(compareCodePoint) };
+  return { incomplete, pending };
 }
 
 function printHelp() {
@@ -280,7 +324,7 @@ function printHelp() {
 
 使い方:
   npm run preset:update -- --check
-      source.kt 内の未登録・カテゴリ欠損キャラを検出します。
+      source.kt 内の未登録・カテゴリ欠損キャラ、および先行登録済み（Source.kt待機中）キャラを表示します。
 
   npm run preset:update -- --show "キャラ名"
       指定キャラの現在の登録適性を表示します。
@@ -292,18 +336,25 @@ function printHelp() {
   npm run preset:update -- "キャラ名" 芝 中距離 先行 差し
       適性名を直接列挙して上書き同期します。
 
+  npm run preset:update -- --pending "未反映新キャラ" AG GCAB DAAG
+      Source.kt 更新より先に新キャラの適性を先行登録します（Source.kt 反映後に自動有効化されます）。
+      ※4言語公式キャラ名辞書に登録済みのキャラ名は --pending なしでも先行登録できます。
+
   npm run preset:update -- --add "キャラ名" ダート
       既存の登録を残したまま、衣装違い等で増えた適性Aを追記します（10文字ランクも可）。
 
   npm run preset:update -- --remove "キャラ名" マイル
       指定した適性プリセットからキャラを除外します（--all で全プリセットから除外）。
 
+  npm run preset:update -- --rename "旧表記" "Source.kt正式名"
+      先行登録時の表記ゆれ等を全 10 プリセット一括でリネーム修正します。
+
   npm run preset:update -- --interactive
       未登録キャラを 1 人ずつ対話入力で順次登録します。
 
 オプション:
+  --pending   Source.kt に未収録のキャラ名を先行登録許可（--force は互換エイリアス）
   --dry-run   ファイルを書き換えずに変更内容のみ確認
-  --force     public/data/source.kt に未収録のキャラ名でも強制登録
   -h, --help  このヘルプを表示`);
 }
 
@@ -367,11 +418,12 @@ async function runInteractive(sourceChars, presets, dryRun) {
 async function main() {
   const rawArgs = process.argv.slice(2);
   let dryRun = false;
-  let force = false;
+  let allowPending = false;
   let opMode = "set";
   let checkOnly = false;
   let interactive = false;
   let showOnly = false;
+  let renameMode = false;
   let removeAll = false;
   const positional = [];
 
@@ -382,14 +434,16 @@ async function main() {
     }
     if (arg === "--dry-run") {
       dryRun = true;
-    } else if (arg === "--force") {
-      force = true;
+    } else if (arg === "--pending" || arg === "--force") {
+      allowPending = true;
     } else if (arg === "--check") {
       checkOnly = true;
     } else if (arg === "-i" || arg === "--interactive") {
       interactive = true;
     } else if (arg === "--show") {
       showOnly = true;
+    } else if (arg === "--rename") {
+      renameMode = true;
     } else if (arg === "--add") {
       opMode = "add";
     } else if (arg === "--remove") {
@@ -405,6 +459,7 @@ async function main() {
 
   const sourceChars = parseSourceCharacters();
   const sourceSet = new Set(sourceChars);
+  const officialDictSet = loadOfficialCharaDict();
   const presets = loadPresets();
 
   if (interactive) {
@@ -412,11 +467,14 @@ async function main() {
     return;
   }
 
-  if (checkOnly || (positional.length === 0 && !showOnly)) {
-    const { incomplete, orphans } = findIncompleteCharacters(sourceChars, presets);
+  if (checkOnly || (positional.length === 0 && !showOnly && !renameMode)) {
+    const { incomplete, pending } = findIncompleteCharacters(sourceChars, presets);
     console.log(`Source.kt 収録キャラ数: ${sourceChars.length}`);
     for (const def of PRESET_DEFS) {
-      console.log(`  ${def.label.padEnd(6, " ")} (${def.key}): ${presets[def.key].length} 名`);
+      const activeCount = presets[def.key].filter((c) => sourceSet.has(c)).length;
+      const pendingCount = presets[def.key].length - activeCount;
+      const suffix = pendingCount > 0 ? ` (うち先行登録 ${pendingCount} 名)` : "";
+      console.log(`  ${def.label.padEnd(6, " ")} (${def.key}): ${activeCount} 名${suffix}`);
     }
     if (incomplete.length === 0) {
       console.log("\n未登録・カテゴリ欠損キャラはありません。");
@@ -426,32 +484,79 @@ async function main() {
         console.log(`  - ${item.chara} (欠損: ${item.missing.join(", ")})`);
       }
     }
-    if (orphans.length > 0) {
-      console.log(`\n[警告] source.kt に存在しないキャラがプリセットに含まれています (${orphans.length} 名):`);
-      console.log(`  ${orphans.join(", ")}`);
+    if (pending.length > 0) {
+      console.log(`\n先行登録済み（Source.kt 待機中: ${pending.length} 名）:`);
+      for (const item of pending) {
+        const labels = item.keys.map((k) => LABEL_BY_KEY.get(k)).join(", ");
+        console.log(`  - ${item.chara}: ${labels}`);
+      }
+      console.log('  ※ Source.kt 反映後に表記ゆれで残った場合は --rename "<旧表記>" "<正式名>" で修正できます。');
     }
     return;
   }
 
   if (showOnly) {
-    const chara = positional[0];
-    if (!chara) throw new Error("--show にはキャラ名を指定してください。");
+    const chara = validateCharaName(positional[0]);
     const current = getCharacterPresets(presets, chara);
-    const inSource = sourceSet.has(chara) ? "収録済" : "source.kt未収録";
+    const status = sourceSet.has(chara)
+      ? "source.kt収録済"
+      : officialDictSet.has(chara)
+        ? "先行登録(公式辞書一致・Source.kt待機中)"
+        : "先行登録(Source.kt待機中)";
     console.log(
-      `${chara} (${inSource}): ${current.map((k) => LABEL_BY_KEY.get(k)).join(", ") || "(未登録)"}`,
+      `${chara} (${status}): ${current.map((k) => LABEL_BY_KEY.get(k)).join(", ") || "(未登録)"}`,
     );
     return;
   }
 
-  const [chara, ...aptTokens] = positional;
-  if (!chara) {
-    throw new Error("キャラ名を指定してください。");
-  }
-  if (!force && !sourceSet.has(chara)) {
-    throw new Error(
-      `「${chara}」は public/data/source.kt に存在しません。スペルを確認するか --force を指定してください。`,
+  if (renameMode) {
+    if (positional.length !== 2) {
+      throw new Error('--rename には 2 つの引数（"<旧名>" "<新名>"）を指定してください。');
+    }
+    const oldName = validateCharaName(positional[0]);
+    const newName = validateCharaName(positional[1]);
+    if (oldName === newName) {
+      throw new Error("変更前と変更後のキャラ名が同じです。");
+    }
+    if (!sourceSet.has(newName) && !officialDictSet.has(newName) && !allowPending) {
+      throw new Error(
+        `変更先の「${newName}」は public/data/source.kt（および公式キャラ名辞書）に存在しません。スペルを確認するか --pending を指定してください。`,
+      );
+    }
+    const affected = renameCharacterAcrossPresets(presets, oldName, newName);
+    if (affected.length === 0) {
+      throw new Error(`「${oldName}」はどのプリセットにも登録されていません。`);
+    }
+    if (!dryRun) {
+      savePresets(presets);
+    }
+    const prefix = dryRun ? "[dry-run] " : "";
+    console.log(
+      `${prefix}リネーム完了: 「${oldName}」 → 「${newName}」 (${affected.map((k) => LABEL_BY_KEY.get(k)).join(", ")})`,
     );
+    return;
+  }
+
+  const [rawChara, ...aptTokens] = positional;
+  const chara = validateCharaName(rawChara);
+  const existingKeys = getCharacterPresets(presets, chara);
+
+  if (opMode !== "remove" && !sourceSet.has(chara)) {
+    if (officialDictSet.has(chara)) {
+      console.log(
+        `ℹ 「${chara}」は現在の source.kt に未収録ですが、公式キャラ名辞書と一致するため【先行登録】として扱います（Source.kt 反映後に自動有効化されます）。`,
+      );
+    } else if (allowPending) {
+      console.log(
+        `ℹ 「${chara}」を【先行登録】（Source.kt 待機中）として登録します（Source.kt 反映後に自動有効化されます）。`,
+      );
+    } else {
+      throw new Error(
+        `「${chara}」は public/data/source.kt（および公式キャラ名辞書）に存在しません。スペルを確認するか、Source.kt 反映前の先行登録として --pending を指定してください。`,
+      );
+    }
+  } else if (opMode === "remove" && !sourceSet.has(chara) && existingKeys.length === 0) {
+    throw new Error(`「${chara}」はどのプリセットにも登録されていません。`);
   }
 
   const targetKeys =

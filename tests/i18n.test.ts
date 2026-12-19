@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  CHARACTER_ID_LEDGER,
   DEFAULT_RACE_SCHEDULE,
   GRADE_TAB_ORDER,
   KANA_ROWS,
@@ -309,16 +308,21 @@ describe("5-Language i18n, Help Docs, Browser Detection, and CodedError", () => 
     expect(i18n.trRace("有馬記念")).toBe("有馬記念");
   });
 
-  it("localizes all 10 built-in aptitude A presets across 5 locales with valid ledger characters", () => {
+  it("localizes all 10 built-in aptitude A presets across 5 locales with clean sorted entries", () => {
     expect(PRESET_PROFILES.length).toBe(10);
-    const ledgerSet = new Set(CHARACTER_ID_LEDGER.filter((v): v is string => v !== null));
 
     for (const preset of PRESET_PROFILES) {
       expect(preset.characters.length).toBeGreaterThan(0);
       expect(new Set(preset.characters).size).toBe(preset.characters.length);
       for (const ch of preset.characters) {
-        expect(ledgerSet.has(ch), `${preset.id} contains ledger char ${ch}`).toBe(true);
+        expect(ch.trim()).toBe(ch);
+        expect(ch.length).toBeGreaterThan(0);
+        expect(/[\u0000-\u001F\u007F]/.test(ch)).toBe(false);
       }
+      const sorted = preset.characters
+        .slice()
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      expect(preset.characters).toEqual(sorted);
       for (const locale of SUPPORTED_LOCALE_CODES) {
         const svc = new I18nService(locale);
         const label = svc.tr(preset.i18nKey);
