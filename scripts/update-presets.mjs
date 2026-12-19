@@ -317,7 +317,7 @@ function findIncompleteCharacters(sourceChars, presets) {
 }
 
 function printHelp() {
-  console.log(`UmaCompatCalc 適性Aプリセット更新ツール (src/data/preset-profiles.json)
+  console.log(`Umaffinity 適性Aプリセット更新ツール (src/data/preset-profiles.json)
 
 ランク10文字の並び順（ゲーム内ステータス画面準拠: 馬場2 → 距離4 → 脚質4）:
   [芝, ダート] [短距離, マイル, 中距離, 長距離] [逃げ, 先行, 差し, 追込]

@@ -168,17 +168,17 @@ describe("5-Language i18n, Help Docs, Browser Detection, and CodedError", () => 
     expect(getLocaleFromPathname("/ZH-TW")).toBe("zh-TW");
     expect(getLocaleFromPathname("/assets/main.js")).toBeNull();
 
-    // GitHub Pages subpath deployment (/UmaCompatCalc/)
-    expect(getLocaleFromPathname("/UmaCompatCalc/", "/UmaCompatCalc/")).toBeNull();
-    expect(getLocaleFromPathname("/UmaCompatCalc/ko/", "/UmaCompatCalc/")).toBe("ko");
-    expect(getLocaleFromPathname("/UmaCompatCalc/zh-tw/", "/UmaCompatCalc/")).toBe("zh-TW");
+    // GitHub Pages subpath deployment (/Umaffinity/)
+    expect(getLocaleFromPathname("/Umaffinity/", "/Umaffinity/")).toBeNull();
+    expect(getLocaleFromPathname("/Umaffinity/ko/", "/Umaffinity/")).toBe("ko");
+    expect(getLocaleFromPathname("/Umaffinity/zh-tw/", "/Umaffinity/")).toBe("zh-TW");
 
     expect(buildLocalePathname("ja", "/")).toBe("/ja/");
     expect(buildLocalePathname("en", "/")).toBe("/en/");
     expect(buildLocalePathname("zh-TW", "/")).toBe("/zh-tw/");
     expect(buildLocalePathname("zh-CN", "/")).toBe("/zh-cn/");
     expect(buildLocalePathname("ko", "/")).toBe("/ko/");
-    expect(buildLocalePathname("zh-TW", "/UmaCompatCalc/")).toBe("/UmaCompatCalc/zh-tw/");
+    expect(buildLocalePathname("zh-TW", "/Umaffinity/")).toBe("/Umaffinity/zh-tw/");
     expect(buildLocalePathname("ko", "./")).toBe("/ko/");
 
     expect(LOCALE_HTML_LANG).toEqual({

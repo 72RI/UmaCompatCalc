@@ -1,9 +1,9 @@
 {
   "ui": {
-    "app.name": "UmaCompatCalc",
-    "app.title": "UmaCompatCalc",
-    "app.title_g1": "UmaCompatCalc - G1賽事加成編輯",
-    "app.title_profile": "UmaCompatCalc - 角色設定檔管理",
+    "app.name": "Umaffinity",
+    "app.title": "Umaffinity",
+    "app.title_g1": "Umaffinity - G1賽事加成編輯",
+    "app.title_profile": "Umaffinity - 角色設定檔管理",
     "app.char_count_badge": "{count} 名角色 ({origin})",
     "app.init_error": "初始化錯誤: {message}",
     "app.origin.bundled": "內建",
@@ -238,9 +238,9 @@
     "footer.source_code": "原始碼 (GitHub)",
     "footer.data_source": "相性資料來源:",
 
-    "seo.title": "UmaCompatCalc — 賽馬娘繼承相性與共通G1賽事加成高速搜尋工具",
+    "seo.title": "Umaffinity — 賽馬娘繼承相性與共通G1賽事加成高速搜尋工具",
     "seo.description": "選擇想培育的賽馬娘即可即時計算最高相性值的親代與祖代組合。支援共通G1賽事加成(+3點/勝)、自訂排除設定檔、短碼分享與離線 PWA。",
-    "seo.noscript_body": "UmaCompatCalc 是支援離線使用的賽馬娘繼承相性與共通 G1 加成高速計算 PWA 工具。請啟用 JavaScript 以使用完整功能。",
+    "seo.noscript_body": "Umaffinity 是支援離線使用的賽馬娘繼承相性與共通 G1 加成高速計算 PWA 工具。請啟用 JavaScript 以使用完整功能。",
 
     "err.profile.empty_name": "設定檔名稱不可為空。",
     "err.profile.control_chars": "設定檔名稱不可包含控制字元。",
@@ -250,7 +250,7 @@
     "err.profile.not_found": "找不到指定的設定檔。",
     "err.backup.json_parse": "解析 JSON 失敗: {detail}",
     "err.backup.invalid_format": "備份檔案格式不正確。",
-    "err.backup.unknown_schema": "這不是有效的 UmaCompatCalc 備份檔。",
+    "err.backup.unknown_schema": "這不是有效的 Umaffinity 備份檔。",
     "err.share.invalid_chars": "分享代碼包含無效字元或長度錯誤。",
     "err.share.invalid_encoding": "分享代碼的編碼格式不正確。",
     "err.share.too_many_extra": "未登錄於台帳的角色數量超過上限 ({max})。",

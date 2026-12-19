@@ -1,4 +1,4 @@
-name: Build & Deploy UmaCompatCalc PWA
+name: Build & Deploy Umaffinity PWA
 
 on:
   workflow_dispatch:

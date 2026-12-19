@@ -1,4 +1,4 @@
-/** Versioned persistence schema for UmaCompatCalc PWA user data. */
+/** Versioned persistence schema for Umaffinity PWA user data. */
 
 import { isPresetProfileId } from "../data";
 import type { SlotNodeId } from "../engine/types";
