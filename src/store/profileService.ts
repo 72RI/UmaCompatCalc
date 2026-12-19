@@ -1,5 +1,6 @@
 /** Character profile CRUD, global exclusion, and slot domain resolution. */
 
+import { getPresetProfile } from "../data";
 import { compareCodePoint } from "../engine/bitset";
 import { CodedError } from "../i18n";
 import {
@@ -224,7 +225,8 @@ export class ProfileService {
       const selectedSet = new Set(spec.characters);
       return availableCharacters.filter((c) => selectedSet.has(c));
     }
-    const profile = this.getStore().profiles[spec.profileId];
+    const profile =
+      this.getStore().profiles[spec.profileId] ?? getPresetProfile(spec.profileId);
     if (!profile) return [];
     const profSet = new Set(profile.characters);
     if (spec.inverted) {

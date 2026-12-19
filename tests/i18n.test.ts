@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  CHARACTER_ID_LEDGER,
   DEFAULT_RACE_SCHEDULE,
   GRADE_TAB_ORDER,
   KANA_ROWS,
   NORMALIZED_G1_RACES,
+  PRESET_PROFILES,
 } from "../src/data";
 import {
   buildLocalePathname,
@@ -305,5 +307,24 @@ describe("5-Language i18n, Help Docs, Browser Detection, and CodedError", () => 
     i18n.setLocale("ja");
     expect(i18n.trRace("有馬記念（クラシック級）")).toBe("有馬記念（クラシック級）");
     expect(i18n.trRace("有馬記念")).toBe("有馬記念");
+  });
+
+  it("localizes all 10 built-in aptitude A presets across 5 locales with valid ledger characters", () => {
+    expect(PRESET_PROFILES.length).toBe(10);
+    const ledgerSet = new Set(CHARACTER_ID_LEDGER.filter((v): v is string => v !== null));
+
+    for (const preset of PRESET_PROFILES) {
+      expect(preset.characters.length).toBeGreaterThan(0);
+      expect(new Set(preset.characters).size).toBe(preset.characters.length);
+      for (const ch of preset.characters) {
+        expect(ledgerSet.has(ch), `${preset.id} contains ledger char ${ch}`).toBe(true);
+      }
+      for (const locale of SUPPORTED_LOCALE_CODES) {
+        const svc = new I18nService(locale);
+        const label = svc.tr(preset.i18nKey);
+        expect(label.trim().length, `${locale}:${preset.i18nKey}`).toBeGreaterThan(0);
+        expect(label).not.toBe(preset.i18nKey);
+      }
+    }
   });
 });

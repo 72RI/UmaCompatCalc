@@ -159,11 +159,20 @@
                 bind:value={selectedProfileId}
                 class="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
               >
-                {#each appBridge.snap.profiles as prof (prof.id)}
-                  <option value={prof.id}>
-                    {prof.name} ({prof.characters.length})
-                  </option>
-                {/each}
+                <optgroup label={appBridge.tr("profile.group_user")}>
+                  {#each appBridge.snap.profiles as prof (prof.id)}
+                    <option value={prof.id}>
+                      {prof.name} ({prof.characters.length})
+                    </option>
+                  {/each}
+                </optgroup>
+                <optgroup label={appBridge.tr("profile.group_presets")}>
+                  {#each appBridge.snap.presetProfiles as preset (preset.id)}
+                    <option value={preset.id}>
+                      {appBridge.tr(preset.i18nKey)} ({preset.characters.length})
+                    </option>
+                  {/each}
+                </optgroup>
               </select>
             </label>
             <label class="flex cursor-pointer items-center gap-1.5 text-xs">

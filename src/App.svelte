@@ -30,11 +30,37 @@
   let bootError = $state<string | null>(null);
   let initialQuery = $state<ShareableSearchState | null>(null);
   let syncingSource = $state(false);
+  let syncCooldownSec = $state(0);
+  let syncCooldownTimer: ReturnType<typeof setInterval> | null = null;
+
+  function stopSyncCooldownTimer(): void {
+    if (syncCooldownTimer !== null) {
+      clearInterval(syncCooldownTimer);
+      syncCooldownTimer = null;
+    }
+  }
+
+  function startSyncCooldownCountdown(): void {
+    const refresh = (): void => {
+      const remainingMs = appBridge.controller.getSourceSyncCooldownRemainingMs();
+      syncCooldownSec = Math.ceil(remainingMs / 1000);
+      if (syncCooldownSec <= 0) {
+        stopSyncCooldownTimer();
+      }
+    };
+    stopSyncCooldownTimer();
+    refresh();
+    if (syncCooldownSec > 0) {
+      syncCooldownTimer = setInterval(refresh, 1000);
+    }
+  }
 
   async function onFetchLatestSource(): Promise<void> {
+    if (syncingSource || syncCooldownSec > 0) return;
     syncingSource = true;
     try {
       const outcome = await appBridge.controller.syncFromGitHubRaw();
+      startSyncCooldownCountdown();
       if (!outcome.isUpdated) {
         appBridge.pushToast(appBridge.tr("toast.source_up_to_date"), "info");
       } else {
@@ -49,6 +75,7 @@
         }
       }
     } catch (err) {
+      startSyncCooldownCountdown();
       appBridge.pushToast(appBridge.formatError(err), "error", 5000);
     } finally {
       syncingSource = false;
@@ -134,6 +161,7 @@
     })();
 
     return () => {
+      stopSyncCooldownTimer();
       appBridge.dispose();
     };
   });
@@ -155,13 +183,17 @@
         {#if appBridge.snap.initialized}
           <button
             type="button"
-            disabled={syncingSource}
+            disabled={syncingSource || syncCooldownSec > 0}
             class="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
             onclick={onFetchLatestSource}
           >
             {syncingSource
               ? appBridge.tr("settings.checking_source")
-              : appBridge.tr("settings.check_source")}
+              : syncCooldownSec > 0
+                ? appBridge.tr("settings.check_source_cooldown", {
+                    seconds: syncCooldownSec,
+                  })
+                : appBridge.tr("settings.check_source")}
           </button>
         {/if}
       {/if}

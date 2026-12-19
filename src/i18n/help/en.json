@@ -147,6 +147,7 @@
         "heading": "Notes & Tips",
         "notes": [
           "Checkbox changes are not saved until you click \"Save Profile\".",
+          "Built-in \"Aptitude A Presets\" (Surface, Distance, Style) are read-only. You can use them directly in slot \"Pool\" filters, or click \"Duplicate\" to turn a preset into an editable user profile.",
           "Share codes use an append-only permanent character ID ledger, so codes created earlier stay valid even after new characters are added.",
           "Your data is stored locally in the browser (IndexedDB). We recommend periodically exporting a backup via \"Export JSON\" in the top bar."
         ]

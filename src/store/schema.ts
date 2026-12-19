@@ -1,5 +1,6 @@
 /** Versioned persistence schema for UmaCompatCalc PWA user data. */
 
+import { isPresetProfileId } from "../data";
 import type { SlotNodeId } from "../engine/types";
 import {
   CodedError,
@@ -348,10 +349,12 @@ export function normalizeUserStore(raw: unknown): UserStoreV1 {
   const profiles: Record<string, UserProfile> = {};
   if (obj.profiles && typeof obj.profiles === "object") {
     for (const [key, val] of Object.entries(obj.profiles as Record<string, unknown>)) {
-      if (!isSafeObjectKey(key) || !val || typeof val !== "object") continue;
+      if (!isSafeObjectKey(key) || isPresetProfileId(key) || !val || typeof val !== "object") {
+        continue;
+      }
       const p = val as Record<string, unknown>;
       const rawId = typeof p.id === "string" ? p.id.trim() : "";
-      const id = isSafeObjectKey(rawId) ? rawId : key;
+      const id = isSafeObjectKey(rawId) && !isPresetProfileId(rawId) ? rawId : key;
       const name =
         typeof p.name === "string" && p.name.trim()
           ? sanitizeProfileName(p.name, id)

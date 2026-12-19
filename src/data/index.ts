@@ -2,6 +2,7 @@
 
 import characterIdsRaw from "./character-ids.json";
 import defaultG1Raw from "./default-g1.json";
+import presetProfilesRaw from "./preset-profiles.json";
 import raceScheduleRaw from "./race-schedule.json";
 import type { G1RaceMap, RaceSchedule } from "../engine/types";
 
@@ -15,6 +16,70 @@ export const CHARACTER_ID_LEDGER: readonly (string | null)[] =
 export const DEFAULT_G1_RACES: Readonly<G1RaceMap> = defaultG1Raw as G1RaceMap;
 export const DEFAULT_RACE_SCHEDULE: Readonly<RaceSchedule> =
   raceScheduleRaw as RaceSchedule;
+
+export const PRESET_PROFILE_PREFIX = "preset:" as const;
+
+export const PRESET_PROFILE_KEYS = [
+  "turf_a",
+  "dirt_a",
+  "sprint_a",
+  "mile_a",
+  "medium_a",
+  "long_a",
+  "front_a",
+  "pace_a",
+  "late_a",
+  "end_a",
+] as const;
+
+export type PresetProfileKey = (typeof PRESET_PROFILE_KEYS)[number];
+export type PresetProfileId = `${typeof PRESET_PROFILE_PREFIX}${PresetProfileKey}`;
+export type PresetProfileCategory = "surface" | "distance" | "style";
+
+export interface PresetProfile {
+  readonly id: PresetProfileId;
+  readonly key: PresetProfileKey;
+  readonly i18nKey: `preset.${PresetProfileKey}`;
+  readonly category: PresetProfileCategory;
+  readonly characters: readonly string[];
+}
+
+const PRESET_CATEGORY_BY_KEY: Record<PresetProfileKey, PresetProfileCategory> = {
+  turf_a: "surface",
+  dirt_a: "surface",
+  sprint_a: "distance",
+  mile_a: "distance",
+  medium_a: "distance",
+  long_a: "distance",
+  front_a: "style",
+  pace_a: "style",
+  late_a: "style",
+  end_a: "style",
+};
+
+const rawPresetMap = presetProfilesRaw as Record<PresetProfileKey, string[]>;
+
+export const PRESET_PROFILES: readonly PresetProfile[] = PRESET_PROFILE_KEYS.map(
+  (key) => ({
+    id: `${PRESET_PROFILE_PREFIX}${key}` as PresetProfileId,
+    key,
+    i18nKey: `preset.${key}` as `preset.${PresetProfileKey}`,
+    category: PRESET_CATEGORY_BY_KEY[key],
+    characters: Object.freeze((rawPresetMap[key] ?? []).slice()),
+  }),
+);
+
+export const PRESET_PROFILE_BY_ID: ReadonlyMap<string, PresetProfile> = new Map(
+  PRESET_PROFILES.map((p) => [p.id, p]),
+);
+
+export function isPresetProfileId(id: string): boolean {
+  return id.startsWith(PRESET_PROFILE_PREFIX);
+}
+
+export function getPresetProfile(id: string): PresetProfile | undefined {
+  return PRESET_PROFILE_BY_ID.get(id);
+}
 
 export const GRADE_TAB_ORDER = [
   "ジュニア級",
