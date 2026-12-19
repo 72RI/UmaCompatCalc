@@ -1,7 +1,7 @@
 {
   "search": {
     "title": "How to Use Legacy Search",
-    "lead": "Simply pick the Trainee you want to raise and UmaCompatCalc automatically calculates the highest-affinity inheritance trees (2 Parents + 4 Grandparents). Results update in real time whenever you change any condition.",
+    "lead": "Simply pick the Trainee you want to raise and Umaffinity automatically calculates the highest-affinity inheritance trees (2 Parents + 4 Grandparents). Results update in real time whenever you change any condition.",
     "quickStartHeading": "Quick Start",
     "quickStart": [
       "Select your target Trainee from the \"Trainee:\" dropdown at the top left.",

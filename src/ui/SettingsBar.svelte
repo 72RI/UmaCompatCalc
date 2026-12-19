@@ -19,7 +19,7 @@
   async function onExportBackup(): Promise<void> {
     const json = appBridge.controller.exportBackup();
     try {
-      const saved = await saveBackupViaFilePicker(json, "umacompatcalc-backup.json");
+      const saved = await saveBackupViaFilePicker(json, "umaffinity-backup.json");
       if (saved) {
         appBridge.pushToast(appBridge.tr("toast.backup_saved"), "success");
       }

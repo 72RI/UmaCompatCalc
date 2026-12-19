@@ -1,9 +1,9 @@
 {
   "ui": {
-    "app.name": "UmaCompatCalc",
-    "app.title": "UmaCompatCalc",
-    "app.title_g1": "UmaCompatCalc - G1 보너스 편집",
-    "app.title_profile": "UmaCompatCalc - 캐릭터 프로필 관리",
+    "app.name": "Umaffinity",
+    "app.title": "Umaffinity",
+    "app.title_g1": "Umaffinity - G1 보너스 편집",
+    "app.title_profile": "Umaffinity - 캐릭터 프로필 관리",
     "app.char_count_badge": "{count}명 ({origin})",
     "app.init_error": "초기화 오류: {message}",
     "app.origin.bundled": "내장",
@@ -238,9 +238,9 @@
     "footer.source_code": "소스 코드 (GitHub)",
     "footer.data_source": "상성 데이터 출처:",
 
-    "seo.title": "UmaCompatCalc — 우마무스메 계승 상성·공통 G1 보너스 고속 탐색기",
+    "seo.title": "Umaffinity — 우마무스메 계승 상성·공통 G1 보너스 고속 탐색기",
     "seo.description": "육성할 우마무스메를 선택하면 상성 점수가 가장 높은 부모·조부모 조합을 즉시 계산합니다. 공통 G1 레이스 보너스(+3점/승), 제외 프로필, 공유 코드, 오프라인 PWA 지원.",
-    "seo.noscript_body": "UmaCompatCalc는 우마무스메 계승 상성과 공통 G1 보너스를 브라우저에서 빠르게 계산하는 오프라인 지원 PWA 도구입니다. 사용하려면 JavaScript를 활성화해 주세요.",
+    "seo.noscript_body": "Umaffinity는 우마무스메 계승 상성과 공통 G1 보너스를 브라우저에서 빠르게 계산하는 오프라인 지원 PWA 도구입니다. 사용하려면 JavaScript를 활성화해 주세요.",
 
     "err.profile.empty_name": "프로필 이름이 비어 있습니다.",
     "err.profile.control_chars": "프로필 이름에 제어 문자는 사용할 수 없습니다.",
@@ -250,7 +250,7 @@
     "err.profile.not_found": "지정한 프로필을 찾을 수 없습니다.",
     "err.backup.json_parse": "JSON 구문 분석 실패: {detail}",
     "err.backup.invalid_format": "올바르지 않은 백업 파일 형식입니다.",
-    "err.backup.unknown_schema": "유효한 UmaCompatCalc 백업 파일이 아닙니다.",
+    "err.backup.unknown_schema": "유효한 Umaffinity 백업 파일이 아닙니다.",
     "err.share.invalid_chars": "공유 코드에 잘못된 문자나 길이가 포함되어 있습니다.",
     "err.share.invalid_encoding": "공유 코드의 인코딩 형식이 올바르지 않습니다.",
     "err.share.too_many_extra": "미등록 캐릭터 수가 상한({max})을 초과했습니다.",

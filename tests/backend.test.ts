@@ -272,31 +272,33 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
     // Prepare a G1 override for roundtrip check below
     await ctrl.setCharacterG1Races("アグネスタキオン", ["日本ダービー", "皐月賞"]);
 
-    // 4. PWA JSON backup roundtrip (new format + legacy umasearch-pwa-backup compatibility)
+    // 4. PWA JSON backup roundtrip (new umaffinity format + legacy umacompatcalc/umasearch compatibility)
     const exportedEnvelope = JSON.parse(ctrl.exportBackup()) as {
       format: string;
       version: number;
       exportedAt: string;
       data: UserStoreV1;
     };
-    expect(exportedEnvelope.format).toBe("umacompatcalc-pwa-backup");
+    expect(exportedEnvelope.format).toBe("umaffinity-pwa-backup");
 
     const backupJson = exportBackupJson(exportedEnvelope.data);
     const reimport = importBackupJson(backupJson, exportedEnvelope.data, "replace");
     expect(reimport.sourceFormat).toBe("pwa-backup");
     expect(reimport.importedG1Overrides).toBe(1);
 
-    const legacyPwaBackupJson = JSON.stringify({
-      ...exportedEnvelope,
-      format: "umasearch-pwa-backup",
-    });
-    const reimportLegacyPwa = importBackupJson(
-      legacyPwaBackupJson,
-      exportedEnvelope.data,
-      "replace",
-    );
-    expect(reimportLegacyPwa.sourceFormat).toBe("pwa-backup");
-    expect(reimportLegacyPwa.importedG1Overrides).toBe(1);
+    for (const legacyFormat of ["umacompatcalc-pwa-backup", "umasearch-pwa-backup"]) {
+      const legacyPwaBackupJson = JSON.stringify({
+        ...exportedEnvelope,
+        format: legacyFormat,
+      });
+      const reimportLegacyPwa = importBackupJson(
+        legacyPwaBackupJson,
+        exportedEnvelope.data,
+        "replace",
+      );
+      expect(reimportLegacyPwa.sourceFormat).toBe("pwa-backup");
+      expect(reimportLegacyPwa.importedG1Overrides).toBe(1);
+    }
 
     ctrl.dispose();
   });
@@ -759,7 +761,7 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
     await ctrl.updateProfileCharacters(defaultProf.id, ["オグリキャップ"]);
 
     const incomingBackup = JSON.stringify({
-      format: "umacompatcalc-pwa-backup",
+      format: "umaffinity-pwa-backup",
       version: 1,
       exportedAt: "2026-12-18T00:00:00Z",
       data: {
@@ -792,7 +794,7 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
 
     // 2. B-3: Crafted JSON with __proto__ keys must not mutate object prototypes
     const maliciousJson = `{
-      "format": "umacompatcalc-pwa-backup",
+      "format": "umaffinity-pwa-backup",
       "version": 1,
       "exportedAt": "2026-12-18T00:00:00Z",
       "data": {
@@ -1007,7 +1009,7 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
 
     // __proto__ injection guard inside raceNameOverrides
     const maliciousRaceJson = `{
-      "format": "umacompatcalc-pwa-backup",
+      "format": "umaffinity-pwa-backup",
       "version": 1,
       "exportedAt": "2026-12-19T00:00:00Z",
       "data": {
@@ -1193,7 +1195,7 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
 
     // Tampered backup with preset:* IDs is stripped by normalizeUserStore
     const tamperedJson = JSON.stringify({
-      format: "umacompatcalc-pwa-backup",
+      format: "umaffinity-pwa-backup",
       version: 1,
       exportedAt: "2026-12-19T00:00:00Z",
       data: {

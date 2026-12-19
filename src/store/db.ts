@@ -7,12 +7,12 @@ import {
   type UserStoreV1,
 } from "./schema";
 
-const DEFAULT_DB_NAME = "umacompatcalc-pwa-db";
+const DEFAULT_DB_NAME = "umaffinity-pwa-db";
 const DB_VERSION = 1;
 const STORE_KV = "kv";
 const KEY_USER_STORE = "user_store_v1";
 const KEY_CACHED_SOURCE = "cached_source_v1";
-const LS_PREFIX = "umacompatcalc_pwa:";
+const LS_PREFIX = "umaffinity_pwa:";
 
 export interface PersistenceStatus {
   backend: "indexeddb" | "localstorage" | "memory";

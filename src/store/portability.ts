@@ -17,11 +17,18 @@ import {
   type UserStoreV1,
 } from "./schema";
 
-export const CURRENT_BACKUP_FORMAT = "umacompatcalc-pwa-backup" as const;
-export const LEGACY_BACKUP_FORMAT = "umasearch-pwa-backup" as const;
+export const CURRENT_BACKUP_FORMAT = "umaffinity-pwa-backup" as const;
+export const LEGACY_BACKUP_FORMATS = [
+  "umacompatcalc-pwa-backup",
+  "umasearch-pwa-backup",
+] as const;
+const ACCEPTED_BACKUP_FORMATS: ReadonlySet<string> = new Set([
+  CURRENT_BACKUP_FORMAT,
+  ...LEGACY_BACKUP_FORMATS,
+]);
 
 export interface PwaBackupEnvelope {
-  format: typeof CURRENT_BACKUP_FORMAT | typeof LEGACY_BACKUP_FORMAT;
+  format: typeof CURRENT_BACKUP_FORMAT | (typeof LEGACY_BACKUP_FORMATS)[number];
   version: 1;
   exportedAt: string;
   data: UserStoreV1;
@@ -135,7 +142,8 @@ export function exportBackupJson(store: UserStoreV1): string {
 
 function isPwaEnvelope(obj: Record<string, unknown>): boolean {
   return (
-    (obj.format === CURRENT_BACKUP_FORMAT || obj.format === LEGACY_BACKUP_FORMAT) &&
+    typeof obj.format === "string" &&
+    ACCEPTED_BACKUP_FORMATS.has(obj.format) &&
     typeof obj.data === "object" &&
     obj.data !== null
   );
@@ -287,7 +295,7 @@ export function importBackupJson(
   throw new CodedError(
     "err.backup.unknown_schema",
     undefined,
-    "UmaCompatCalc のバックアップファイル形式ではありません。",
+    "Umaffinity のバックアップファイル形式ではありません。",
   );
 }
 
@@ -724,7 +732,7 @@ function isAbortError(err: unknown): boolean {
 
 export async function saveBackupViaFilePicker(
   jsonText: string,
-  suggestedName = "umacompatcalc-backup.json",
+  suggestedName = "umaffinity-backup.json",
 ): Promise<boolean> {
   if (typeof window === "undefined") return false;
   const w = window as unknown as WindowWithFS;
@@ -734,7 +742,7 @@ export async function saveBackupViaFilePicker(
         suggestedName,
         types: [
           {
-            description: "UmaCompatCalc JSON Backup",
+            description: "Umaffinity JSON Backup",
             accept: { "application/json": [".json"] },
           },
         ],
@@ -770,7 +778,7 @@ export async function loadBackupTextViaFilePicker(): Promise<string | null> {
         multiple: false,
         types: [
           {
-            description: "UmaCompatCalc JSON Backup",
+            description: "Umaffinity JSON Backup",
             accept: { "application/json": [".json"] },
           },
         ],
