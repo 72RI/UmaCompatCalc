@@ -260,10 +260,10 @@
   function formatDomainBadge(spec: SlotDomainSpec): string {
     const resolved = appBridge.controller.resolveSlotDomain(spec);
     if (spec.type === "profile") {
-      const prof = appBridge.snap.profiles.find((p) => p.id === spec.profileId);
+      const name = appBridge.controller.getProfileDisplayName(spec.profileId) ?? "?";
       const suffix = spec.inverted ? appBridge.tr("search.slot_label_inverted") : "";
       return appBridge.tr("search.slot_label_profile", {
-        name: prof?.name ?? "?",
+        name,
         suffix,
         count: resolved.length,
       });

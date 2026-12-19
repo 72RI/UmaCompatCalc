@@ -4,7 +4,12 @@
  * Any frontend (minimal Svelte 5 UI or future full redesign) can bind cleanly via getSnapshot() + subscribe().
  */
 
-import { CHARACTER_ID_LEDGER, DEFAULT_G1_RACES } from "../data";
+import {
+  CHARACTER_ID_LEDGER,
+  DEFAULT_G1_RACES,
+  PRESET_PROFILES,
+  type PresetProfile,
+} from "../data";
 import { EngineClient, type SearchResponse } from "../engine/workerClient";
 import type {
   AssignmentTuple,
@@ -67,6 +72,7 @@ export interface AppSnapshot {
   /** Active race-bonus flag (may reflect a non-persisted URL hash override without clobbering saved settings). */
   effectiveUseRaceBonus: boolean;
   profiles: UserProfile[];
+  presetProfiles: readonly PresetProfile[];
   activeExcludeProfileId: string | null;
   g1RaceOverrides: Record<string, string[]>;
   effectiveG1Races: G1RaceMap;
@@ -93,9 +99,14 @@ export interface AppControllerOptions {
   fetchFn?: FetchLike;
   baseDataUrl?: string;
   initialLocale?: LocaleCode;
+  nowFn?: () => number;
+  presetProfiles?: readonly PresetProfile[];
 }
 
+export const SOURCE_SYNC_COOLDOWN_MS = 60_000;
+
 export class AppController {
+  static readonly SOURCE_SYNC_COOLDOWN_MS = SOURCE_SYNC_COOLDOWN_MS;
   readonly storage: StorageAdapter;
   readonly engine: EngineClient;
   readonly i18n: I18nService;
@@ -103,6 +114,9 @@ export class AppController {
   readonly profileService: ProfileService;
   readonly g1Service: G1RaceService;
 
+  private readonly nowFn: () => number;
+  private readonly rawPresetProfiles: readonly PresetProfile[];
+  private readonly rawPresetById: ReadonlyMap<string, PresetProfile>;
   private store: UserStoreV1 = createDefaultUserStore();
   private transientUseRaceBonus: boolean | null = null;
   private initialized = false;
@@ -110,11 +124,16 @@ export class AppController {
   private availableCharacters: string[] = [];
   private sourceMeta: SourceMetaSnapshot | null = null;
   private currentSourceContent = "";
+  private sourceSyncInFlight = false;
+  private lastSourceSyncAt = 0;
   private persistence: PersistenceStatus = { backend: "memory", persisted: null };
   private snapshotVersion = 0;
   private listeners = new Set<(snap: AppSnapshot) => void>();
 
   constructor(options: AppControllerOptions = {}) {
+    this.nowFn = options.nowFn ?? (() => Date.now());
+    this.rawPresetProfiles = options.presetProfiles ?? PRESET_PROFILES;
+    this.rawPresetById = new Map(this.rawPresetProfiles.map((p) => [p.id, p]));
     this.storage = options.storage ?? new StorageAdapter();
     this.engine = options.engine ?? new EngineClient(true);
     this.i18n = new I18nService(options.initialLocale);
@@ -123,8 +142,35 @@ export class AppController {
       options.fetchFn,
       options.baseDataUrl,
     );
-    this.profileService = new ProfileService(() => this.store);
+    this.profileService = new ProfileService(() => this.store, this.rawPresetById);
     this.g1Service = new G1RaceService(() => this.store, DEFAULT_G1_RACES);
+  }
+
+  private getEffectivePresetProfile(id: string): PresetProfile | undefined {
+    const preset = this.rawPresetById.get(id);
+    if (!preset) return undefined;
+    if (this.characters.length === 0) {
+      return { ...preset, characters: preset.characters.slice() };
+    }
+    const activeSet = new Set(this.characters);
+    return {
+      ...preset,
+      characters: preset.characters.filter((c) => activeSet.has(c)),
+    };
+  }
+
+  private getEffectivePresetProfiles(): PresetProfile[] {
+    if (this.characters.length === 0) {
+      return this.rawPresetProfiles.map((p) => ({
+        ...p,
+        characters: p.characters.slice(),
+      }));
+    }
+    const activeSet = new Set(this.characters);
+    return this.rawPresetProfiles.map((p) => ({
+      ...p,
+      characters: p.characters.filter((c) => activeSet.has(c)),
+    }));
   }
 
   subscribe(listener: (snap: AppSnapshot) => void): () => void {
@@ -151,6 +197,7 @@ export class AppController {
         ...p,
         characters: p.characters.slice(),
       })),
+      presetProfiles: this.getEffectivePresetProfiles(),
       activeExcludeProfileId: this.store.activeExcludeProfileId,
       g1RaceOverrides: Object.fromEntries(
         Object.entries(this.store.g1RaceOverrides).map(([k, v]) => [k, v.slice()]),
@@ -329,11 +376,43 @@ export class AppController {
     return outcome;
   }
 
+  getSourceSyncCooldownRemainingMs(): number {
+    if (this.lastSourceSyncAt <= 0) return 0;
+    const elapsed = this.nowFn() - this.lastSourceSyncAt;
+    return elapsed >= SOURCE_SYNC_COOLDOWN_MS ? 0 : SOURCE_SYNC_COOLDOWN_MS - elapsed;
+  }
+
   async syncFromGitHubRaw(): Promise<SyncOutcome> {
-    const outcome = await this.syncService.fetchLatestFromGitHubRaw(
-      this.currentSourceContent || undefined,
-    );
-    return await this.applySourceOutcome(outcome);
+    if (this.sourceSyncInFlight) {
+      throw new CodedError(
+        "err.source.sync_in_progress",
+        undefined,
+        "相性データの更新確認を実行中です。",
+      );
+    }
+    const remainingMs = this.getSourceSyncCooldownRemainingMs();
+    if (remainingMs > 0) {
+      const seconds = Math.ceil(remainingMs / 1000);
+      throw new CodedError(
+        "err.source.cooldown",
+        { seconds },
+        `直前に更新確認を行いました。あと ${seconds} 秒お待ちください。`,
+      );
+    }
+
+    this.sourceSyncInFlight = true;
+    try {
+      const outcome = await this.syncService.fetchLatestFromGitHubRaw(
+        this.currentSourceContent || undefined,
+      );
+      this.lastSourceSyncAt = this.nowFn();
+      if (!outcome.isUpdated) {
+        return outcome;
+      }
+      return await this.applySourceOutcome(outcome);
+    } finally {
+      this.sourceSyncInFlight = false;
+    }
   }
 
   async importManualSourceText(content: string): Promise<SyncOutcome> {
@@ -584,7 +663,42 @@ export class AppController {
     return profile;
   }
 
+  private resolveUniqueProfileName(baseName: string): string {
+    const fitWithSuffix = (base: string, suffix: string): string => {
+      const maxBase = Math.max(
+        1,
+        MAX_PROFILE_NAME_LENGTH - countProfileNameChars(suffix),
+      );
+      return `${Array.from(base).slice(0, maxBase).join("").trim()}${suffix}`;
+    };
+
+    let targetName = Array.from(baseName)
+      .slice(0, MAX_PROFILE_NAME_LENGTH)
+      .join("")
+      .trim();
+    let suffix = 2;
+    while (this.profileService.findProfileByName(targetName)) {
+      targetName = fitWithSuffix(baseName, ` (${suffix++})`);
+    }
+    return targetName;
+  }
+
+  getProfileDisplayName(id: string): string | null {
+    const userProf = this.profileService.getProfile(id);
+    if (userProf) return userProf.name;
+    const preset = this.rawPresetById.get(id);
+    if (preset) return this.i18n.tr(preset.i18nKey);
+    return null;
+  }
+
   async duplicateProfile(id: string, newName?: string): Promise<UserProfile> {
+    const preset = this.getEffectivePresetProfile(id);
+    if (preset) {
+      const baseName = newName !== undefined ? newName : this.i18n.tr(preset.i18nKey);
+      const targetName =
+        newName !== undefined ? baseName : this.resolveUniqueProfileName(baseName);
+      return await this.createProfile(targetName, preset.characters);
+    }
     const profile = this.profileService.duplicateProfile(id, newName);
     await this.persistAndEmit();
     return profile;
@@ -727,7 +841,9 @@ export class AppController {
   }
 
   encodeProfileShareCode(profileId: string): string {
-    const prof = this.profileService.getProfile(profileId);
+    const prof =
+      this.profileService.getProfile(profileId) ??
+      this.getEffectivePresetProfile(profileId);
     if (!prof) {
       throw new CodedError(
         "err.profile.not_found",
@@ -769,19 +885,7 @@ export class AppController {
     const defaultName = this.i18n.tr("profile.default_shared_name");
     const baseName = (profileName ?? "").trim() || defaultName;
 
-    const fitWithSuffix = (base: string, suffix: string): string => {
-      const maxBase = Math.max(
-        1,
-        MAX_PROFILE_NAME_LENGTH - countProfileNameChars(suffix),
-      );
-      return `${Array.from(base).slice(0, maxBase).join("").trim()}${suffix}`;
-    };
-
-    let targetName = Array.from(baseName).slice(0, MAX_PROFILE_NAME_LENGTH).join("").trim();
-    let suffix = 2;
-    while (this.profileService.findProfileByName(targetName)) {
-      targetName = fitWithSuffix(baseName, ` (${suffix++})`);
-    }
+    const targetName = this.resolveUniqueProfileName(baseName);
     const profile = await this.createProfile(targetName, decoded.characters);
     return { profile, unknownIdCount: decoded.unknownIdCount };
   }

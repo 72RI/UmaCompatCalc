@@ -192,11 +192,26 @@ export class SourceSyncService {
     // Throws if format is invalid
     parseSourceKt(content);
 
+    const isUpdated = prevContent === undefined || prevContent !== content;
+    if (!isUpdated) {
+      const record: CachedSourceRecord = cached ?? {
+        content,
+        sha: await computeContentHash(content),
+        updatedAt: new Date().toISOString(),
+        origin: "raw-github",
+      };
+      return {
+        record,
+        isUpdated: false,
+        diff: { addedCharacters: [], updatedCharacters: [] },
+        fromCache: false,
+      };
+    }
+
     const hash = await computeContentHash(content);
     const diff = prevContent
       ? diffCharaData(parseCharaData(prevContent), parseCharaData(content))
       : { addedCharacters: [], updatedCharacters: [] };
-    const isUpdated = prevContent === undefined || prevContent !== content;
 
     const record: CachedSourceRecord = {
       content,
@@ -206,7 +221,7 @@ export class SourceSyncService {
     };
     await this.storage.saveCachedSource(record);
 
-    return { record, isUpdated, diff, fromCache: false };
+    return { record, isUpdated: true, diff, fromCache: false };
   }
 
   /**

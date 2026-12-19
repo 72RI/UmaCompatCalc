@@ -6,9 +6,10 @@
     characters: readonly string[];
     selected: ReadonlySet<string>;
     onChange: (next: Set<string>) => void;
+    readonly?: boolean;
   }
 
-  let { characters, selected, onChange }: Props = $props();
+  let { characters, selected, onChange, readonly = false }: Props = $props();
   let keyword = $state("");
 
   const groups = $derived(groupCharactersByKana(characters));
@@ -32,6 +33,7 @@
   });
 
   function toggleChar(chara: string): void {
+    if (readonly) return;
     const next = new Set(selected);
     if (next.has(chara)) {
       next.delete(chara);
@@ -42,6 +44,7 @@
   }
 
   function setGroupChecked(chars: readonly string[], checked: boolean): void {
+    if (readonly) return;
     const next = new Set(selected);
     for (const c of chars) {
       if (checked) next.add(c);
@@ -51,6 +54,7 @@
   }
 
   function selectAllVisible(): void {
+    if (readonly) return;
     const next = new Set(selected);
     for (const g of filteredGroups) {
       for (const c of g.characters) next.add(c);
@@ -59,6 +63,7 @@
   }
 
   function clearAllVisible(): void {
+    if (readonly) return;
     const next = new Set(selected);
     for (const g of filteredGroups) {
       for (const c of g.characters) next.delete(c);
@@ -67,6 +72,7 @@
   }
 
   function invertVisible(): void {
+    if (readonly) return;
     const next = new Set(selected);
     for (const g of filteredGroups) {
       for (const c of g.characters) {
@@ -88,21 +94,24 @@
     />
     <button
       type="button"
-      class="rounded border border-slate-300 px-2.5 py-1 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+      disabled={readonly}
+      class="rounded border border-slate-300 px-2.5 py-1 text-xs hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
       onclick={selectAllVisible}
     >
       {appBridge.tr("grid.select_all")}
     </button>
     <button
       type="button"
-      class="rounded border border-slate-300 px-2.5 py-1 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+      disabled={readonly}
+      class="rounded border border-slate-300 px-2.5 py-1 text-xs hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
       onclick={clearAllVisible}
     >
       {appBridge.tr("grid.clear_all")}
     </button>
     <button
       type="button"
-      class="rounded border border-slate-300 px-2.5 py-1 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+      disabled={readonly}
+      class="rounded border border-slate-300 px-2.5 py-1 text-xs hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
       onclick={invertVisible}
     >
       {appBridge.tr("grid.invert")}
@@ -127,14 +136,16 @@
           <div class="flex gap-1">
             <button
               type="button"
-              class="rounded border border-slate-300 px-1.5 py-0.5 text-[11px] hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+              disabled={readonly}
+              class="rounded border border-slate-300 px-1.5 py-0.5 text-[11px] hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
               onclick={() => setGroupChecked(group.characters, true)}
             >
               {appBridge.tr("grid.row_select")}
             </button>
             <button
               type="button"
-              class="rounded border border-slate-300 px-1.5 py-0.5 text-[11px] hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+              disabled={readonly}
+              class="rounded border border-slate-300 px-1.5 py-0.5 text-[11px] hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
               onclick={() => setGroupChecked(group.characters, false)}
             >
               {appBridge.tr("grid.row_clear")}
@@ -143,13 +154,35 @@
         </div>
         <div class="grid grid-cols-2 gap-x-2 gap-y-1">
           {#each group.characters as chara (chara)}
-            <label class="flex cursor-pointer items-center gap-1.5 text-xs">
-              <input
-                type="checkbox"
-                checked={selected.has(chara)}
-                onchange={() => toggleChar(chara)}
-                class="accent-cyan-600"
-              />
+            {@const isChecked = selected.has(chara)}
+            <label
+              class={`flex items-center gap-1.5 text-xs ${readonly ? "cursor-default" : "cursor-pointer"}`}
+            >
+              <span class="relative inline-flex shrink-0 items-center justify-center">
+                <input
+                  type="checkbox"
+                  checked={isChecked}
+                  disabled={readonly}
+                  onchange={() => toggleChar(chara)}
+                  class={readonly
+                    ? `accent-cyan-600 dark:h-3.5 dark:w-3.5 dark:appearance-none dark:rounded-[3px] dark:border ${isChecked ? "dark:border-cyan-500/65 dark:bg-cyan-700/75" : "dark:border-slate-600/90 dark:bg-slate-950/70"}`
+                    : "accent-cyan-600"}
+                />
+                {#if readonly && isChecked}
+                  <svg
+                    viewBox="0 0 12 12"
+                    aria-hidden="true"
+                    class="pointer-events-none absolute hidden h-2.5 w-2.5 text-slate-100 dark:block"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M2.2 6.2 4.8 8.8 9.8 3.2" />
+                  </svg>
+                {/if}
+              </span>
               <span class="truncate">{appBridge.trChara(chara)}</span>
             </label>
           {/each}

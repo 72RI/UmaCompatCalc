@@ -7,6 +7,8 @@ import {
   DEFAULT_G1_RACES,
   getKanaRow,
   groupCharactersByKana,
+  PRESET_PROFILE_KEYS,
+  PRESET_PROFILES,
 } from "../src/data";
 import { EngineClient } from "../src/engine";
 import { CodedError, I18nService } from "../src/i18n";
@@ -15,6 +17,7 @@ import {
   MAX_CUSTOM_CHARA_NAME_LENGTH,
   MAX_CUSTOM_RACE_NAME_LENGTH,
   MAX_PROFILE_NAME_LENGTH,
+  SOURCE_SYNC_COOLDOWN_MS,
   StorageAdapter,
   decodeProfileShareCode,
   decodeSearchStateFromHash,
@@ -904,16 +907,18 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
     expect(recovered.record.content).toBe(sourceKt);
 
     // 2. A-5: Manual raw-github sync is preserved against older bundled meta, but superseded when bundled updatedAt is newer
+    const rawUpdatedSourceKt = `${sourceKt}\n// raw-github update\n`;
     const newerSourceKt = sourceKt.replace(
       'const val chara: String = """',
       'const val chara: String = """\n自動配信新ウマ娘:芝,中距離,先行',
     );
     const syncRaw = new SourceSyncService(
       storage,
-      async () => new Response(sourceKt, { status: 200 }),
+      async () => new Response(rawUpdatedSourceKt, { status: 200 }),
       "./data",
     );
     const rawOutcome = await syncRaw.fetchLatestFromGitHubRaw(sourceKt);
+    expect(rawOutcome.isUpdated).toBe(true);
     expect(rawOutcome.record.origin).toBe("raw-github");
 
     // Older bundled meta -> stays on raw-github cache
@@ -1027,5 +1032,260 @@ describe("Backend Full Suite (IndexedDB, Profiles, G1 Patches, Portability, i18n
     expect(Object.keys(safeRes.store.raceNameOverrides.en ?? {})).toEqual(["日本ダービー"]);
 
     ctrl2.dispose();
+  });
+
+  it("enforces 60s cooldown, skips redundant reload on unchanged sync, and allows retry after error", async () => {
+    let now = 1_000_000;
+    let remoteCalls = 0;
+    let remoteHandler: () => Promise<Response> = async () =>
+      new Response(sourceKt, { status: 200 });
+
+    const fetchFn: FetchLike = async (input: string) => {
+      if (input.includes("raw.githubusercontent.com")) {
+        remoteCalls++;
+        return await remoteHandler();
+      }
+      if (input === "./data/version.json") {
+        return new Response(
+          JSON.stringify({ sha: "sha-v1", updatedAt: "2026-12-19T00:00:00Z" }),
+          { status: 200 },
+        );
+      }
+      if (input === "./data/source.kt") {
+        return new Response(sourceKt, { status: 200 });
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const ctrl = new AppController({
+      storage: new StorageAdapter(`test-cooldown-${Date.now()}-${Math.random()}`),
+      engine: new EngineClient(false),
+      fetchFn,
+      nowFn: () => now,
+    });
+    await ctrl.bootstrap();
+    const versionBefore = ctrl.getSnapshot().version;
+    expect(ctrl.getSnapshot().sourceMeta?.origin).toBe("bundled");
+
+    // 1. Unchanged sync -> skips engine reload & cache overwrite, starts 60s cooldown
+    const res1 = await ctrl.syncFromGitHubRaw();
+    expect(res1.isUpdated).toBe(false);
+    expect(remoteCalls).toBe(1);
+    expect(ctrl.getSnapshot().version).toBe(versionBefore);
+    expect(ctrl.getSnapshot().sourceMeta?.origin).toBe("bundled");
+    expect(ctrl.getSourceSyncCooldownRemainingMs()).toBe(SOURCE_SYNC_COOLDOWN_MS);
+
+    // 2. Calling again during cooldown throws err.source.cooldown without hitting network
+    now += 5_000;
+    await expect(ctrl.syncFromGitHubRaw()).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CodedError &&
+        err.code === "err.source.cooldown" &&
+        err.params?.seconds === 55,
+    );
+    expect(remoteCalls).toBe(1);
+
+    // 3. After 60s, a network error does NOT lock out immediate retry
+    now += 55_000;
+    expect(ctrl.getSourceSyncCooldownRemainingMs()).toBe(0);
+    remoteHandler = async () => new Response("Server Error", { status: 500 });
+    await expect(ctrl.syncFromGitHubRaw()).rejects.toSatisfy(
+      (err: unknown) => err instanceof CodedError && err.code === "err.source.fetch_http",
+    );
+    expect(remoteCalls).toBe(2);
+    expect(ctrl.getSourceSyncCooldownRemainingMs()).toBe(0);
+
+    // 4. In-flight guard blocks concurrent invocations while fetch is pending
+    const modifiedSource = sourceKt.replace(
+      'const val chara: String = """',
+      'const val chara: String = """\nテスト新キャラ:101,201',
+    );
+    let releaseFetch!: () => void;
+    let notifyFetchStarted!: () => void;
+    const fetchStarted = new Promise<void>((r) => {
+      notifyFetchStarted = r;
+    });
+    remoteHandler = () => {
+      notifyFetchStarted();
+      return new Promise<Response>((resolveRes) => {
+        releaseFetch = () => resolveRes(new Response(modifiedSource, { status: 200 }));
+      });
+    };
+    const pendingSync = ctrl.syncFromGitHubRaw();
+    await expect(ctrl.syncFromGitHubRaw()).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CodedError && err.code === "err.source.sync_in_progress",
+    );
+    await fetchStarted;
+    releaseFetch();
+    const res2 = await pendingSync;
+    expect(res2.isUpdated).toBe(true);
+    expect(res2.diff.addedCharacters).toEqual(["テスト新キャラ"]);
+    expect(ctrl.getSnapshot().sourceMeta?.origin).toBe("raw-github");
+    expect(ctrl.getSourceSyncCooldownRemainingMs()).toBe(SOURCE_SYNC_COOLDOWN_MS);
+
+    ctrl.dispose();
+  });
+
+  it("exposes 10 built-in aptitude A presets for slot domains, duplication, share codes, and guards user store", async () => {
+    const ctrl = new AppController({
+      storage: new StorageAdapter(`test-presets-${Date.now()}-${Math.random()}`),
+      engine: new EngineClient(false),
+      fetchFn: makeMockFetch(),
+    });
+    await ctrl.bootstrap();
+
+    const snap = ctrl.getSnapshot();
+    expect(snap.presetProfiles.map((p) => p.key)).toEqual([...PRESET_PROFILE_KEYS]);
+    const turf = snap.presetProfiles.find((p) => p.id === "preset:turf_a")!;
+    const dirt = snap.presetProfiles.find((p) => p.id === "preset:dirt_a")!;
+    expect(turf.characters.length).toBe(128);
+    expect(dirt.characters.length).toBe(13);
+    // Dual-aptitude characters belong to both Turf A and Dirt A
+    for (const dual of ["アグネスデジタル", "イナリワン", "ユキノビジン", "ヴィクトワールピサ"]) {
+      expect(turf.characters).toContain(dual);
+      expect(dirt.characters).toContain(dual);
+    }
+
+    // Slot domain resolution (normal & inverted) respects global exclude
+    const dirtResolved = ctrl.resolveSlotDomain({
+      type: "profile",
+      profileId: "preset:dirt_a",
+      inverted: false,
+    });
+    expect(dirtResolved.length).toBe(13);
+
+    const excl = await ctrl.createProfile("除外テスト", ["ハルウララ"]);
+    await ctrl.setActiveExcludeProfile(excl.id);
+    const dirtAfterExclude = ctrl.resolveSlotDomain({
+      type: "profile",
+      profileId: "preset:dirt_a",
+      inverted: false,
+    });
+    expect(dirtAfterExclude.length).toBe(12);
+    expect(dirtAfterExclude).not.toContain("ハルウララ");
+
+    const nonDirt = ctrl.resolveSlotDomain({
+      type: "profile",
+      profileId: "preset:dirt_a",
+      inverted: true,
+    });
+    expect(nonDirt.length).toBe(ctrl.getSnapshot().availableCharacters.length - 12);
+
+    // Localized display name switches with locale
+    expect(ctrl.getProfileDisplayName("preset:long_a")).toBe("長距離A");
+    await ctrl.setLocale("en");
+    expect(ctrl.getProfileDisplayName("preset:long_a")).toBe("Long A");
+    await ctrl.setLocale("ja");
+
+    // Duplicating a preset creates an editable user profile with auto-dedup naming
+    const clone1 = await ctrl.duplicateProfile("preset:dirt_a");
+    expect(clone1.name).toBe("ダートA");
+    expect(clone1.id.startsWith("preset:")).toBe(false);
+    expect(clone1.characters).toEqual([...dirt.characters]);
+    const clone2 = await ctrl.duplicateProfile("preset:dirt_a");
+    expect(clone2.name).toBe("ダートA (2)");
+
+    // Share code encoding works directly on preset IDs
+    const presetCode = ctrl.encodeProfileShareCode("preset:dirt_a");
+    const decoded = ctrl.decodeProfileShareCode(presetCode);
+    expect(decoded.characters).toEqual([...dirt.characters]);
+
+    // Tampered backup with preset:* IDs is stripped by normalizeUserStore
+    const tamperedJson = JSON.stringify({
+      format: "umacompatcalc-pwa-backup",
+      version: 1,
+      exportedAt: "2026-12-19T00:00:00Z",
+      data: {
+        schemaVersion: 1,
+        updatedAt: "2026-12-19T00:00:00Z",
+        settings: { locale: "ja", theme: "system", useRaceBonus: false, instantSearch: false },
+        profiles: {
+          "preset:turf_a": {
+            id: "preset:turf_a",
+            name: "Injected",
+            characters: ["スペシャルウィーク"],
+          },
+          "user-1": {
+            id: "user-1",
+            name: "通常プロファイル",
+            characters: ["オグリキャップ"],
+          },
+        },
+        activeExcludeProfileId: "preset:turf_a",
+        g1RaceOverrides: {},
+        charaNameOverrides: {},
+        raceNameOverrides: {},
+        savedQueries: [],
+      },
+    });
+    const safeImport = importBackupJson(
+      tamperedJson,
+      JSON.parse(ctrl.exportBackup()).data,
+      "replace",
+    );
+    expect(Object.keys(safeImport.store.profiles)).toEqual(["user-1"]);
+    expect(safeImport.store.activeExcludeProfileId).toBeNull();
+
+    ctrl.dispose();
+  });
+
+  it("hides pre-registered preset characters until Source.kt includes them and auto-activates on sync", async () => {
+    const pendingChar = "先行登録ダートウマ娘";
+    const customPresets = PRESET_PROFILES.map((p) =>
+      p.id === "preset:dirt_a"
+        ? { ...p, characters: [...p.characters, pendingChar].sort() }
+        : p,
+    );
+
+    const ctrl = new AppController({
+      storage: new StorageAdapter(`test-preset-pending-${Date.now()}-${Math.random()}`),
+      engine: new EngineClient(false),
+      fetchFn: makeMockFetch(),
+      presetProfiles: customPresets,
+    });
+    await ctrl.bootstrap();
+
+    // 1. Before Source.kt includes pendingChar: completely hidden across snapshot, domain, duplicate, share code
+    const dirtBefore = ctrl
+      .getSnapshot()
+      .presetProfiles.find((p) => p.id === "preset:dirt_a")!;
+    expect(dirtBefore.characters.length).toBe(13);
+    expect(dirtBefore.characters).not.toContain(pendingChar);
+
+    expect(
+      ctrl.resolveSlotDomain({ type: "profile", profileId: "preset:dirt_a", inverted: false }),
+    ).not.toContain(pendingChar);
+
+    const dupBefore = await ctrl.duplicateProfile("preset:dirt_a");
+    expect(dupBefore.characters).not.toContain(pendingChar);
+
+    const codeBefore = ctrl.encodeProfileShareCode("preset:dirt_a");
+    expect(ctrl.decodeProfileShareCode(codeBefore).characters).not.toContain(pendingChar);
+
+    // 2. As soon as Source.kt adds pendingChar, presets automatically activate it with no rebuild needed
+    const updatedSource = sourceKt.replace(
+      'const val chara: String = """',
+      `const val chara: String = """\n${pendingChar}:101,201`,
+    );
+    await ctrl.importManualSourceText(updatedSource);
+
+    const dirtAfter = ctrl
+      .getSnapshot()
+      .presetProfiles.find((p) => p.id === "preset:dirt_a")!;
+    expect(dirtAfter.characters.length).toBe(14);
+    expect(dirtAfter.characters).toContain(pendingChar);
+
+    expect(
+      ctrl.resolveSlotDomain({ type: "profile", profileId: "preset:dirt_a", inverted: false }),
+    ).toContain(pendingChar);
+
+    const dupAfter = await ctrl.duplicateProfile("preset:dirt_a");
+    expect(dupAfter.characters).toContain(pendingChar);
+
+    const codeAfter = ctrl.encodeProfileShareCode("preset:dirt_a");
+    expect(ctrl.decodeProfileShareCode(codeAfter).characters).toContain(pendingChar);
+
+    ctrl.dispose();
   });
 });

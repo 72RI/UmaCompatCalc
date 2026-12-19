@@ -260,6 +260,9 @@ function buildCloudflareHeaders(): string {
     "/data/version.json",
     "  Cache-Control: public, max-age=0, must-revalidate",
     "",
+    "/data/source.kt",
+    "  Cache-Control: public, max-age=0, must-revalidate",
+    "",
   ].join("\n");
 }
 
