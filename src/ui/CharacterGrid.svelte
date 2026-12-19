@@ -154,16 +154,35 @@
         </div>
         <div class="grid grid-cols-2 gap-x-2 gap-y-1">
           {#each group.characters as chara (chara)}
+            {@const isChecked = selected.has(chara)}
             <label
               class={`flex items-center gap-1.5 text-xs ${readonly ? "cursor-default" : "cursor-pointer"}`}
             >
-              <input
-                type="checkbox"
-                checked={selected.has(chara)}
-                disabled={readonly}
-                onchange={() => toggleChar(chara)}
-                class="accent-cyan-600"
-              />
+              <span class="relative inline-flex shrink-0 items-center justify-center">
+                <input
+                  type="checkbox"
+                  checked={isChecked}
+                  disabled={readonly}
+                  onchange={() => toggleChar(chara)}
+                  class={readonly
+                    ? `accent-cyan-600 dark:h-3.5 dark:w-3.5 dark:appearance-none dark:rounded-[3px] dark:border ${isChecked ? "dark:border-cyan-500/65 dark:bg-cyan-700/75" : "dark:border-slate-600/90 dark:bg-slate-950/70"}`
+                    : "accent-cyan-600"}
+                />
+                {#if readonly && isChecked}
+                  <svg
+                    viewBox="0 0 12 12"
+                    aria-hidden="true"
+                    class="pointer-events-none absolute hidden h-2.5 w-2.5 text-slate-100 dark:block"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M2.2 6.2 4.8 8.8 9.8 3.2" />
+                  </svg>
+                {/if}
+              </span>
               <span class="truncate">{appBridge.trChara(chara)}</span>
             </label>
           {/each}
